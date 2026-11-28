@@ -9,7 +9,7 @@ import { waLink } from './client.js';
 export function quotePaper(qt) {
   const s = state.settings;
   return html`<div class="qpaper" data-paper>
-    <div class="qh"><img src="${identitySrc()}" alt=""><div class="grow"><div style="font-size:21px;font-weight:800">عرض سعر</div><div style="opacity:.85;font-size:13px">${s.provider_name || state.user.display_name} • ${s.provider_title || 'Media Buyer'}</div>
+    <div class="qh"><img src="${identitySrc()}" alt=""><div class="grow"><div style="font-size:21px;font-weight:800">عرض سعر</div><div style="opacity:.85;font-size:13px">${s.provider_name || s.app_name || 'Media Buyer Control Center'} • ${s.provider_title || 'Media Buyer'}</div>
       <div style="opacity:.7;font-size:12px" class="ltr">${[s.provider_phone, s.provider_email, s.provider_website].filter(Boolean).join(' • ')}</div></div>
       <div style="text-align:left"><div class="num" style="font-weight:800">${qt.number || 'مسودة'}</div><div style="font-size:12px;opacity:.8">${date(qt.date)}</div></div></div>
     <div class="qb">

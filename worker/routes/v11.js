@@ -47,7 +47,7 @@ export async function trialsForDate(ctx, date) {
       OR (?1 < ?2 AND (EXISTS (SELECT 1 FROM trial_checks k WHERE k.trial_id = t.id AND k.date = ?1)
         OR (t.status IN ('converted','no_deal','stopped') AND substr(COALESCE(t.converted_at, t.updated_at), 1, 10) > ?1))))
     ORDER BY t.end_date, t.name`).bind(date, ctx.today).all();
-  return results.map((t) => ({ id: t.id, name: t.name, store_name: t.store_name, phone: t.phone, platforms: parseArr(t.platforms), start_date: t.start_date, end_date: t.end_date, days: t.days,
+  return results.map((t) => ({ id: t.id, name: t.name, store_name: t.store_name, business_type: t.business_type, phone: t.phone, platforms: parseArr(t.platforms), start_date: t.start_date, end_date: t.end_date, days: t.days,
     status: t.status, day_no: diffDays(t.start_date, date) + 1, days_left: diffDays(date, t.end_date), checked: !!t.checked_at, checked_at: t.checked_at, checked_by: t.checked_by, task: `متابعة عميل تجربة – ${t.name}` }));
 }
 

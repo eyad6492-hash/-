@@ -43,7 +43,8 @@ export default async function checklistPage(main, _p, q, stale) {
   const trialRow = (t) => html`<div class="item client-row ${t.checked ? 'checked' : ''}" data-trow="${t.id}">
       <button type="button" class="qc ${t.checked ? 'on' : ''}" data-tcheck="${t.id}" aria-pressed="${t.checked ? 'true' : 'false'}" aria-label="${t.task}" ${data.editable ? '' : 'disabled'}><span class="qc-box">${icon('check')}</span></button>
       <a class="grow" href="#/trials/${t.id}" style="min-width:0;color:inherit"><div class="it-title" style="white-space:normal">${t.task}</div>
-        <div class="it-sub">يوم ${t.day_no} من ${t.days} • ${t.days_left > 0 ? `تنتهي بعد ${t.days_left} يوم` : 'آخر يوم في التجربة'}${t.checked && t.checked_by ? ` • ✓ ${t.checked_by}` : ''}</div></a>
+        <div class="it-sub">${t.business_type ? `${t.business_type} • ` : ''}يوم ${t.day_no} من ${t.days} • ${t.days_left > 0 ? `تنتهي بعد ${t.days_left} يوم` : 'آخر يوم في التجربة'}${t.checked && t.checked_by ? ` • ✓ ${t.checked_by}` : ''}</div>
+        <div class="xs muted">${icon('calendar', 'sm')} ${date(t.start_date)} ← ${date(t.end_date)}</div></a>
       <span class="badge b-cyan">تجربة</span></div>`;
   const trialsBox = () => data.trials?.length ? html`<div class="card" style="padding:12px;margin-top:12px" data-trials>
       <div class="section-head" style="margin-bottom:8px"><h3 style="font-size:15px">${icon('sparkles', 'sm')} متابعة عملاء التجارب — ${isToday ? 'اليوم' : date(curDate)}</h3><b class="small num" data-tcount>${data.trials.filter((x) => x.checked).length}/${data.trials.length}</b></div>

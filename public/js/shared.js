@@ -57,8 +57,8 @@ export function addMonths(s, n) {
   return out;
 }
 export function diffDays(a, b) { return Math.round((parseDate(b) - parseDate(a)) / 86400000); }
-export function todayIn(tz = 'Asia/Riyadh') {
-  try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+export function todayIn(tz = 'Asia/Riyadh', at = new Date()) {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at); }
   catch { return new Date().toISOString().slice(0, 10); }
 }
 

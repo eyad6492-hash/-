@@ -47,7 +47,7 @@ export function reportPaper(r, prev) {
     ${notes.length ? html`<div class="p-sec"><h4>📈 ملاحظات الأداء</h4><ul>${notes.map((x) => html`<li>${x}</li>`)}</ul></div>` : ''}
     ${recs.length ? html`<div class="p-sec"><h4>💡 التوصيات</h4><ul>${recs.map((x) => html`<li>${x}</li>`)}</ul></div>` : ''}
     ${prev ? html`<div class="p-sec"><p style="font-size:12px;color:#6b7097">مقارنة بالتقرير السابق (${date(prev.period_from)} – ${date(prev.period_to)})</p></div>` : ''}
-    <div class="p-foot"><span>${state.settings.provider_name || state.user?.display_name || ''} ${state.settings.provider_title ? '• ' + state.settings.provider_title : ''}</span><span>${state.settings.report_footer || ''}</span></div>
+    <div class="p-foot"><span>${state.settings.provider_name || state.settings.app_name || 'Media Buyer Control Center'}${state.settings.provider_title ? ' • ' + state.settings.provider_title : ''}</span><span>${state.settings.report_footer || ''}</span></div>
   </div>`;
 }
 

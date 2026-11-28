@@ -577,6 +577,12 @@ async function main() {
     const dash = ok(await owner('GET', '/api/dashboard'), 'd'); assert.equal(typeof dash.stats.trial_checks_total, 'number');
   });
 
+  await test('اليوم يتجدد عند منتصف الليل بتوقيت السعودية', async () => {
+    const { todayIn } = await import('../public/js/shared.js');
+    assert.equal(todayIn('Asia/Riyadh', new Date('2026-11-28T20:59:00Z')), '2026-11-28');
+    assert.equal(todayIn('Asia/Riyadh', new Date('2026-11-28T21:00:00Z')), '2026-11-29');
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);
