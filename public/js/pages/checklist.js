@@ -40,7 +40,17 @@ export default async function checklistPage(main, _p, q, stale) {
   const filters = () => html`<div class="chips" style="margin-top:12px">${[['all', 'الكل'], ['none', 'لم تتم متابعتهم'], ['progress', 'قيد المتابعة'], ['done', 'المكتملين'], ['attention', 'يحتاجون تدخل']].map(([key, l]) => html`<button class="chip ${filter === key ? 'active' : ''}" data-f="${key}">${l} <span class="cnt">${counts()[key]}</span></button>`)}</div>
     <div style="margin-top:8px">${sel('cat', cats.map((x) => ({ v: x.id, l: x.name })), cat, { empty: 'كل التصنيفات' })}</div>`;
 
-  mount(main, html`<div data-head>${header()}</div><div data-filters>${filters()}</div>
+  const trialRow = (t) => html`<div class="item client-row ${t.checked ? 'checked' : ''}" data-trow="${t.id}">
+      <button type="button" class="qc ${t.checked ? 'on' : ''}" data-tcheck="${t.id}" aria-pressed="${t.checked ? 'true' : 'false'}" aria-label="${t.task}" ${data.editable ? '' : 'disabled'}><span class="qc-box">${icon('check')}</span></button>
+      <a class="grow" href="#/trials/${t.id}" style="min-width:0;color:inherit"><div class="it-title" style="white-space:normal">${t.task}</div>
+        <div class="it-sub">يوم ${t.day_no} من ${t.days} • ${t.days_left > 0 ? `تنتهي بعد ${t.days_left} يوم` : 'آخر يوم في التجربة'}${t.checked && t.checked_by ? ` • ✓ ${t.checked_by}` : ''}</div></a>
+      <span class="badge b-cyan">تجربة</span></div>`;
+  const trialsBox = () => data.trials?.length ? html`<div class="card" style="padding:12px;margin-top:12px" data-trials>
+      <div class="section-head" style="margin-bottom:8px"><h3 style="font-size:15px">${icon('sparkles', 'sm')} متابعة عملاء التجارب — ${isToday ? 'اليوم' : date(curDate)}</h3><b class="small num" data-tcount>${data.trials.filter((x) => x.checked).length}/${data.trials.length}</b></div>
+      <div class="stack" style="gap:8px">${data.trials.map(trialRow)}</div>
+      <p class="xs muted" style="margin:8px 2px 0">يظهر كل عميل تجربة هنا تلقائيًا كل يوم طوال فترة التجربة، ويختفي عند انتهائها أو تحويله لاشتراك أو إيقافه.</p></div>` : '';
+
+  mount(main, html`<div data-head>${header()}</div>${trialsBox()}<div data-filters>${filters()}</div>
     ${!data.editable ? html`<p class="muted small">لا يمكن تسجيل متابعة لتاريخ مستقبلي.</p>` : ''}
     <div class="stack" data-list style="margin-top:12px"></div>
     <div class="section"><div class="section-head"><h3>${icon('history', 'sm')} سجل الأيام السابقة</h3><a href="#/settings" data-settings>تعديل البنود</a></div>
@@ -63,8 +73,19 @@ export default async function checklistPage(main, _p, q, stale) {
     refreshSummary();
   };
   main.addEventListener('change', (e) => { if (e.target.name === 'cat') { cat = e.target.value; draw(); } });
-  main.addEventListener('click', (e) => {
+  main.addEventListener('click', async (e) => {
     const t = e.target;
+    const tc = t.closest('[data-tcheck]');
+    if (tc) {
+      e.preventDefault(); e.stopPropagation();
+      if (tc.disabled) return;
+      const tr = data.trials.find((x) => x.id === tc.dataset.tcheck), next = !tr.checked;
+      const apply = (v) => { tr.checked = v; tc.classList.toggle('on', v); tc.setAttribute('aria-pressed', String(v)); tc.closest('[data-trow]').classList.toggle('checked', v); const k = main.querySelector('[data-tcount]'); if (k) k.textContent = `${data.trials.filter((x) => x.checked).length}/${data.trials.length}`; };
+      apply(next); if (next) { tc.classList.add('pop'); setTimeout(() => tc.classList.remove('pop'), 350); navigator.vibrate?.(10); }
+      tc.disabled = true;
+      try { await put(`/api/trials/${tr.id}/check`, { checked: next, date: curDate }); } catch (err) { apply(!next); toast(err.message, 'err'); } finally { tc.disabled = false; }
+      return;
+    }
     const it = t.closest('[data-item]');
     if (it && data.editable) {
       const cid = it.closest('[data-cid]').dataset.cid, st = state[cid];

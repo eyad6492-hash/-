@@ -4,7 +4,7 @@ import { loadClientsDerived } from '../lib/derive.js';
 import { addDays, addMonths, diffDays, computeMetrics } from '../lib/shim.js';
 import { encryptWithPassphrase, decryptWithPassphrase, encryptVault, decryptVault, vaultAvailable, sha256hex } from '../lib/crypto.js';
 import { TASK_PRIORITY } from '../../public/js/shared.js';
-import { upcomingRows, checklistItems, entryStatus } from './v11.js';
+import { upcomingRows, checklistItems, entryStatus, trialsForDate } from './v11.js';
 import { trialState } from '../lib/shim.js';
 
 const monthStart = (d) => d.slice(0, 8) + '01';
@@ -33,7 +33,7 @@ function buckets(from, to, unit) {
   return out;
 }
 
-const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'payment_receipts', 'activity_log'];
+const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'activity_log'];
 const DEMO_TABLES = ['quick_checks', 'checklist_entries', 'vault_entries', 'campaign_snapshots', 'freezes', 'payments', 'followups', 'tasks', 'reports', 'quotes', 'campaigns', 'subscriptions', 'clients', 'service_templates', 'trials'];
 
 async function tableColumns(db, t) {
@@ -126,6 +126,8 @@ export const systemRoutes = {
     const order = { danger: 0, warn: 1, info: 2 };
     alerts.sort((a, b) => order[a.level] - order[b.level]);
 
+    const trialFollow = can(ctx, 'followups.manage') ? await trialsForDate(ctx, t) : [];
+    stats.trial_checks_total = trialFollow.length; stats.trial_checks_done = trialFollow.filter((x) => x.checked).length;
     // Today's work: follow-up queue + tasks due today
     const pause = !!ctx.settings.freeze_pause_work;
     const lastFu = Object.fromEntries((await db.prepare('SELECT client_id, MAX(date) d FROM followups GROUP BY client_id').all()).results.map((r) => [r.client_id, r.d]));
@@ -139,7 +141,7 @@ export const systemRoutes = {
     stats.received_today = recvToday?.v ?? null; stats.received_today_count = recvToday?.n ?? null;
     stats.payments_due_today = money ? up.filter((r) => r.status === 'due').length : null;
     const upcoming = up.filter((r) => r.next_due && r.status !== 'frozen').slice(0, 8).map((r) => ({ client_id: r.client_id, name: r.name, next_due: r.next_due, days_to_due: r.days_to_due, amount_due: r.status === 'late' ? r.owed_now || r.amount_due : r.amount_due, status: r.status }));
-    return json({ today: t, stats, alerts: alerts.slice(0, 60), review, tasks, followed_today: followedToday, upcoming, recent_payments: recent });
+    return json({ today: t, stats, alerts: alerts.slice(0, 60), review, tasks, followed_today: followedToday, trial_follow: trialFollow, upcoming, recent_payments: recent });
   },
 
   'GET /api/dashboard/charts': async (ctx) => {
@@ -403,7 +405,7 @@ export const systemRoutes = {
   'POST /api/demo/clear': async (ctx) => {
     need(ctx, 'settings.manage');
     const db = ctx.env.DB;
-    const stmts = [db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
+    const stmts = [db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
     stmts.push(db.prepare("DELETE FROM activity_log WHERE client_id LIKE 'demo_%'"));
     await db.batch(stmts);
     await log(ctx, 'حذف البيانات التجريبية', { entity: 'demo' });

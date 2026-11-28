@@ -35,6 +35,22 @@ function trialFields(b, ctx) {
 }
 const deriveTrial = (t, today) => ({ ...t, platforms: parseArr(t.platforms), state: trialState(t, today), days_left: diffDays(today, t.end_date), day_no: Math.min(t.days, Math.max(0, diffDays(t.start_date, today) + 1)) });
 
+/**
+ * Trials that need a daily follow-up on `date`: the date is inside the trial period and the trial is still
+ * running. For past dates, trials converted/stopped after that day still appear so the history stays complete.
+ */
+export async function trialsForDate(ctx, date) {
+  const { results } = await ctx.env.DB.prepare(`SELECT t.*, (SELECT checked_at FROM trial_checks k WHERE k.trial_id = t.id AND k.date = ?1) AS checked_at,
+      (SELECT user_name FROM trial_checks k WHERE k.trial_id = t.id AND k.date = ?1) AS checked_by
+    FROM trials t WHERE t.start_date <= ?1 AND t.end_date >= ?1 AND (
+      t.status = 'active'
+      OR (?1 < ?2 AND (EXISTS (SELECT 1 FROM trial_checks k WHERE k.trial_id = t.id AND k.date = ?1)
+        OR (t.status IN ('converted','no_deal','stopped') AND substr(COALESCE(t.converted_at, t.updated_at), 1, 10) > ?1))))
+    ORDER BY t.end_date, t.name`).bind(date, ctx.today).all();
+  return results.map((t) => ({ id: t.id, name: t.name, store_name: t.store_name, phone: t.phone, platforms: parseArr(t.platforms), start_date: t.start_date, end_date: t.end_date, days: t.days,
+    status: t.status, day_no: diffDays(t.start_date, date) + 1, days_left: diffDays(date, t.end_date), checked: !!t.checked_at, checked_at: t.checked_at, checked_by: t.checked_by, task: `متابعة عميل تجربة – ${t.name}` }));
+}
+
 /** Builds upcoming payment rows from derived clients. */
 export function upcomingRows(clients) {
   return clients.filter((c) => c.status !== 'former' && c.status !== 'stopped' && c.billing_model !== 'commission' && c.sub && c.sub.billing && (c.sub.next_due || ['paid', 'frozen'].includes(c.sub.pay_status)))
@@ -67,7 +83,12 @@ export const v11Routes = {
     const t = await ctx.env.DB.prepare('SELECT * FROM trials WHERE id = ?').bind(ctx.params.id).first();
     if (!t) throw notFound('التجربة غير موجودة');
     const { results: history } = await ctx.env.DB.prepare("SELECT * FROM activity_log WHERE entity = 'trial' AND entity_id = ? ORDER BY created_at DESC").bind(t.id).all();
-    return json({ trial: deriveTrial(t, ctx.today), history });
+    const { results: checks } = await ctx.env.DB.prepare('SELECT date, user_name, checked_at FROM trial_checks WHERE trial_id = ? ORDER BY date').bind(t.id).all();
+    const byDate = Object.fromEntries(checks.map((c) => [c.date, c]));
+    const last = [t.end_date, ctx.today, t.converted_at ? addDays(t.converted_at.slice(0, 10), -1) : null].filter(Boolean).sort()[0];
+    const days = [];
+    for (let d = t.start_date; d <= last && days.length < 366; d = addDays(d, 1)) days.push({ date: d, checked: !!byDate[d], user_name: byDate[d]?.user_name || null, checked_at: byDate[d]?.checked_at || null });
+    return json({ trial: deriveTrial(t, ctx.today), history, check_days: days, checked_count: days.filter((x) => x.checked).length });
   },
   'POST /api/trials': async (ctx) => {
     need(ctx, 'clients.create');
@@ -90,11 +111,30 @@ export const v11Routes = {
     await log(ctx, f.status && f.status !== t.status ? `تغيير حالة تجربة: ${TRIAL_STATUS[f.status]}` : 'تعديل عميل تجربة', { entity: 'trial', entity_id: t.id, details: f.name });
     return json({ ok: true });
   },
+  // Daily follow-up tick for a trial (checked=false removes that day's record).
+  'PUT /api/trials/:id/check': async (ctx) => {
+    need(ctx, 'followups.manage');
+    const t = await ctx.env.DB.prepare('SELECT * FROM trials WHERE id = ?').bind(ctx.params.id).first();
+    if (!t) throw notFound('التجربة غير موجودة');
+    const b = await readJson(ctx.req);
+    const date = dateOrNull(b.date) || ctx.today;
+    if (date > ctx.today) throw bad('لا يمكن التشييك لتاريخ مستقبلي');
+    if (date < t.start_date || date > t.end_date) throw bad('هذا التاريخ خارج فترة التجربة');
+    if (b.checked && t.status !== 'active' && date === ctx.today) throw bad('التجربة لم تعد نشطة');
+    if (b.checked) {
+      await ctx.env.DB.prepare('INSERT INTO trial_checks (id, date, trial_id, user_id, user_name, checked_at) VALUES (?,?,?,?,?,?) ON CONFLICT(date, trial_id) DO NOTHING')
+        .bind(newId('tc_'), date, t.id, ctx.user.id, ctx.user.display_name, nowISO()).run();
+    } else {
+      await ctx.env.DB.prepare('DELETE FROM trial_checks WHERE date = ? AND trial_id = ?').bind(date, t.id).run();
+    }
+    await log(ctx, b.checked ? 'متابعة يومية لعميل تجربة' : 'إلغاء متابعة عميل تجربة', { entity: 'trial', entity_id: t.id, details: `${t.name} — ${date}` });
+    return json({ ok: true, checked: !!b.checked, date });
+  },
   'DELETE /api/trials/:id': async (ctx) => {
     need(ctx, 'clients.delete');
     const t = await ctx.env.DB.prepare('SELECT * FROM trials WHERE id = ?').bind(ctx.params.id).first();
     if (!t) throw notFound();
-    await ctx.env.DB.batch([ctx.env.DB.prepare('UPDATE clients SET trial_id = NULL WHERE trial_id = ?').bind(t.id), ctx.env.DB.prepare('DELETE FROM trials WHERE id = ?').bind(t.id)]);
+    await ctx.env.DB.batch([ctx.env.DB.prepare('UPDATE clients SET trial_id = NULL WHERE trial_id = ?').bind(t.id), ctx.env.DB.prepare('DELETE FROM trial_checks WHERE trial_id = ?').bind(t.id), ctx.env.DB.prepare('DELETE FROM trials WHERE id = ?').bind(t.id)]);
     await log(ctx, 'حذف عميل تجربة', { entity: 'trial', entity_id: t.id, details: t.name });
     return json({ ok: true });
   },
@@ -143,7 +183,7 @@ export const v11Routes = {
     const items = checklistItems(ctx.settings);
     const byClient = Object.fromEntries(entries.map((e) => [e.client_id, { ...e, items: JSON.parse(e.items || '{}') }]));
     return json({
-      date, today: ctx.today, editable: date <= ctx.today, items,
+      date, today: ctx.today, editable: date <= ctx.today, items, trials: await trialsForDate(ctx, date),
       clients: clients.map((c) => ({ ...c, category_ids: parseArr(c.category_ids), platforms: parseArr(c.platforms), entry: byClient[c.id] || null, check_status: entryStatus(byClient[c.id], items) })),
     });
   },

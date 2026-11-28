@@ -140,6 +140,22 @@ try {
   await page.keyboard.press('Escape'); await page.goto(`${BASE}/#/payment/${np?.id}`); await wait(1200); await shot('108-payment-detail');
   const imgOk = await page.evaluate(() => { const i = document.querySelector('.receipt-img'); return !!i && i.complete && i.naturalWidth > 0; });
   if (!imgOk) errors.push('[register] receipt image not displayed in detail page');
+  // v1.6: trial clients appear automatically in the daily checklist; tick persists; log in trial file
+  await page.goto(`${BASE}/#/checklist`); await wait(1000);
+  const tbtn = page.locator('[data-tcheck]').first();
+  if (!(await tbtn.count())) errors.push('[trials-checklist] no trial rows in the daily checklist');
+  else {
+    const tid = await tbtn.getAttribute('data-tcheck');
+    const label = await page.textContent(`[data-trow="${tid}"] .it-title`); if (!label.startsWith('متابعة عميل تجربة – ')) errors.push('[trials-checklist] task name: ' + label);
+    await tbtn.click(); await wait(800);
+    if (!page.url().includes('#/checklist')) errors.push('[trials-checklist] tick navigated away');
+    await shot('109-checklist-trials');
+    const saved = await page.evaluate(async (id) => (await (await fetch('/api/checklist')).json()).trials.find((x) => x.id === id).checked, tid);
+    if (!saved) errors.push('[trials-checklist] tick not saved');
+    await page.goto(`${BASE}/#/trials/${tid}`); await wait(1000);
+    if (!(await page.locator('.tday.ok').count())) errors.push('[trials-checklist] trial log does not show today as checked');
+    await page.locator('.tday-grid').scrollIntoViewIfNeeded(); await shot('110-trial-log');
+  }
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });
   const dp = await desk.newPage(); dp.on('pageerror', (e) => errors.push(`[desktop] ${e.message}`));

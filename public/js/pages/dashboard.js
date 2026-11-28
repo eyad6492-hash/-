@@ -16,6 +16,7 @@ export default async function dashboard(main, _p, _q, stale) {
   const greet = hour < 12 ? 'صباح الخير' : 'مرحباً بك';
   const tile = (label, value, ic, color, href, isMoney) => html`<a class="tile ${color}" href="${href}"><div class="t-body"><div class="t-label">${label}</div><div class="t-value">${isMoney ? (value === null ? '—' : raw(`<small>ر.س</small><span class="num">${n(value, 0)}</span>`)) : html`<span class="num">${n(value, 0)}</span>`}</div></div><span class="t-icon">${icon(ic, 'lg')}</span></a>`;
   const todayItems = [
+    ...(d.trial_follow || []).map((x) => ({ kind: 'trial', id: x.id, title: x.task, sub: `يوم ${x.day_no} من ${x.days} • تجربة`, done: x.checked, c: { name: x.name } })),
     ...d.review.map((c) => ({ kind: 'review', id: c.id, title: c.name, sub: c.campaigns ? `مراجعة ${c.campaigns} حملة والتكلفة` : 'مراجعة الحساب والحملات', c })),
     ...d.tasks.map((t) => ({ kind: 'task', id: t.id, title: t.title, sub: [t.client_name, t.due_date < d.today ? 'متأخرة' : null].filter(Boolean).join(' • '), late: t.due_date < d.today, c: { name: t.client_name || t.title } })),
   ];
@@ -45,8 +46,8 @@ export default async function dashboard(main, _p, _q, stale) {
     <div class="section card">
       <div class="section-head"><h3>مهام اليوم <span class="muted">(${todayItems.length})</span></h3><a href="${can('followups.manage') ? '#/followup' : '#/tasks'}">عرض الكل</a></div>
       <div class="list" data-today>${todayItems.length ? todayItems.slice(0, 8).map((it) => html`
-        <div class="item" data-kind="${it.kind}" data-id="${it.id}">
-          <button class="chk" data-check aria-label="إنجاز">${icon('check', 'sm')}</button>
+        <div class="item" data-kind="${it.kind}" data-id="${it.id}" style="${it.done ? 'opacity:.6' : ''}">
+          <button class="chk ${it.done ? 'on' : ''}" data-check aria-label="إنجاز">${icon('check', 'sm')}</button>
           <div class="it-body"><div class="it-title">${it.title}</div><div class="it-sub">${it.late ? html`<span class="badge b-red" style="padding:0 6px">متأخرة</span> ` : ''}${it.sub}</div></div>
           ${it.kind === 'review' ? logo(it.c, 'sm') : html`<span class="logo sm" style="background:var(--surface-2);color:var(--muted)">${icon('checkSquare', 'sm')}</span>`}
         </div>`) : empty('لا توجد مهام لليوم', 'checkCircle')}</div>
@@ -119,6 +120,12 @@ export default async function dashboard(main, _p, _q, stale) {
     if (item) {
       const { kind, id } = item.dataset;
       if (kind === 'review') return go(`#/followup?client=${id}`);
+      if (kind === 'trial') {
+        if (!t.closest('[data-check]')) return go(`#/trials/${id}`);
+        const tr = todayItems.find((x) => x.kind === 'trial' && x.id === id); const next = !tr.done;
+        try { await put(`/api/trials/${id}/check`, { checked: next }); tr.done = next; item.querySelector('.chk').classList.toggle('on', next); item.style.opacity = next ? '.6' : ''; toast(next ? 'تمت متابعة عميل التجربة اليوم' : 'أُلغي التشييك'); } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
       if (t.closest('[data-check]')) {
         try { await put(`/api/tasks/${id}`, { status: 'done' }); item.querySelector('.chk').classList.add('on'); item.style.opacity = '.5'; toast('تم إنجاز المهمة'); } catch (err) { toast(err.message, 'err'); }
       } else go(`#/tasks?open=${id}`);

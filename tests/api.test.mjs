@@ -536,6 +536,47 @@ async function main() {
     const dash = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(dash.stats.received_today >= 300); assert.ok(dash.recent_payments.some((x) => x.client_id === rpClient));
   });
 
+  console.log('\nv1.6 — ربط عملاء التجارب بالمهام اليومية');
+  let tA, tB;
+  await test('عميل التجربة يظهر تلقائيًا في Checklist اليوم باسم المهمة', async () => {
+    tA = ok(await owner('POST', '/api/trials', { name: 'تجربة يومية', start_date: addD(today, -2), days: 7 }), 't').id;
+    const r = ok(await owner('GET', '/api/checklist'), 'c'); const row = r.trials.find((x) => x.id === tA);
+    assert.ok(row); assert.equal(row.task, 'متابعة عميل تجربة – تجربة يومية'); assert.equal(row.checked, false); assert.equal(row.day_no, 3);
+  });
+  await test('علامة صح يومية تُحفظ وتُلغى، ويوم جديد يبدأ بدون علامة', async () => {
+    ok(await owner('PUT', `/api/trials/${tA}/check`, { checked: true }), 'chk');
+    ok(await owner('PUT', `/api/trials/${tA}/check`, { checked: true }), 'chk again (no duplicate)');
+    assert.equal(ok(await owner('GET', '/api/checklist'), 'c').trials.find((x) => x.id === tA).checked, true);
+    ok(await owner('PUT', `/api/trials/${tA}/check`, { checked: true, date: addD(today, -2) }), 'day1');
+    const y = ok(await owner('GET', `/api/checklist?date=${addD(today, -1)}`), 'y').trials.find((x) => x.id === tA);
+    assert.equal(y.checked, false, 'yesterday not checked');
+    ok(await owner('PUT', `/api/trials/${tA}/check`, { checked: false }), 'unchk');
+    assert.equal(ok(await owner('GET', '/api/checklist'), 'c').trials.find((x) => x.id === tA).checked, false);
+    assert.equal((await owner('PUT', `/api/trials/${tA}/check`, { checked: true, date: addD(today, 1) })).status, 400);
+    ok(await owner('PUT', `/api/trials/${tA}/check`, { checked: true }), 're-check');
+  });
+  await test('سجل الأيام: يوضح أي يوم تمت المراجعة وأي يوم لا', async () => {
+    const d = ok(await owner('GET', `/api/trials/${tA}`), 'g');
+    assert.deepEqual(d.check_days.map((x) => [x.date, x.checked]), [[addD(today, -2), true], [addD(today, -1), false], [today, true]]);
+    assert.equal(d.checked_count, 2);
+  });
+  await test('انتهاء التجربة يوقف ظهورها، والتمديد يعيدها', async () => {
+    tB = ok(await owner('POST', '/api/trials', { name: 'منتهية', start_date: addD(today, -5), days: 3 }), 't').id;
+    assert.ok(!ok(await owner('GET', '/api/checklist'), 'c').trials.some((x) => x.id === tB));
+    ok(await owner('PUT', `/api/trials/${tB}`, { days: 10 }), 'extend');
+    assert.ok(ok(await owner('GET', '/api/checklist'), 'c').trials.some((x) => x.id === tB));
+  });
+  await test('الإيقاف أو التحويل لاشتراك يلغي الظهور ويحتفظ بالسجل', async () => {
+    ok(await owner('PUT', `/api/trials/${tB}`, { status: 'stopped' }), 'stop');
+    assert.ok(!ok(await owner('GET', '/api/checklist'), 'c').trials.some((x) => x.id === tB));
+    ok(await owner('POST', `/api/trials/${tA}/convert`, { subscription: { sub_type: 'open', monthly_amount: 1000 } }), 'conv');
+    assert.ok(!ok(await owner('GET', '/api/checklist'), 'c').trials.some((x) => x.id === tA), 'converted trial no longer listed');
+    const past = ok(await owner('GET', `/api/checklist?date=${addD(today, -2)}`), 'past').trials.find((x) => x.id === tA);
+    assert.ok(past && past.checked, 'past day still shows the check');
+    assert.equal(ok(await owner('GET', `/api/trials/${tA}`), 'g').checked_count >= 1, true);
+    const dash = ok(await owner('GET', '/api/dashboard'), 'd'); assert.equal(typeof dash.stats.trial_checks_total, 'number');
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);

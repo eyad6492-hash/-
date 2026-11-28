@@ -1,4 +1,4 @@
-import { html, raw, icon, mount, money, logo, date, dateTime, empty, toast, confirmBox, formSheet, field, inp, ta, checks, relDays, n } from '../ui.js';
+import { html, raw, icon, mount, money, logo, date, dateShort, dateTime, empty, toast, confirmBox, formSheet, field, inp, ta, checks, relDays, n } from '../ui.js';
 import { get, post, put, del, invalidate } from '../api.js';
 import { can, setTitle, go, refresh, state } from '../app.js';
 import { TRIAL_STATUS, PLATFORMS, addDays } from '../shared.js';
@@ -90,7 +90,8 @@ export default async function trialsPage(main, params, q, stale) {
 }
 
 async function trialDetail(main, id, stale) {
-  const { trial: t, history } = await get(`/api/trials/${id}`);
+  const todayStr = today();
+  const { trial: t, history, check_days: cdays = [], checked_count: ccount = 0 } = await get(`/api/trials/${id}`);
   if (stale()) return;
   setTitle('ملف التجربة');
   const live = ['active', 'ending', 'ended'].includes(t.state);
@@ -113,6 +114,9 @@ async function trialDetail(main, id, stale) {
       ${t.notes ? html`<div><span>ملاحظات</span><span style="white-space:pre-wrap">${t.notes}</span></div>` : ''}</div></div>
     ${live && can('clients.edit') ? html`<div class="grid-3" style="margin-top:12px"><button class="btn sm ghost" data-st="no_deal">لم يتم الاتفاق</button><button class="btn sm ghost" data-st="stopped">إيقاف</button>${can('clients.delete') ? html`<button class="btn sm danger" data-del>${icon('trash', 'sm')} حذف</button>` : ''}</div>`
     : !live && t.state !== 'converted' && can('clients.edit') ? html`<button class="btn ghost block" style="margin-top:12px" data-st="active">${icon('rotate')} إعادة تفعيل التجربة</button>` : ''}
+    <div class="section card"><div class="section-head"><h3>${icon('calendarCheck', 'sm')} سجل المتابعة اليومية</h3><span class="small muted">${ccount} من ${cdays.length} يوم</span></div>
+      ${cdays.length ? html`<div class="tday-grid">${cdays.map((x, i) => html`<div class="tday ${x.checked ? 'ok' : x.date === todayStr ? 'today' : 'miss'}" title="${x.checked ? `تمت المراجعة${x.user_name ? ' — ' + x.user_name : ''}` : 'لم تتم المراجعة'}"><span class="xs">يوم ${i + 1}</span><b>${x.checked ? '✓' : x.date === todayStr ? '•' : '✗'}</b><span class="xs muted">${dateShort(x.date)}</span></div>`)}</div>
+        <p class="xs muted" style="margin:8px 0 0">✓ تمت المراجعة • ✗ لم تتم • يتم التشييك من صفحة Checklist – المتابعة السريعة.</p>` : html`<p class="muted small" style="margin:0">تبدأ المتابعة من أول يوم في التجربة.</p>`}</div>
     <div class="section card"><div class="section-head"><h3>السجل</h3></div><div class="stack">${history.length ? history.map((h) => html`<div class="small" style="border-bottom:1px solid var(--border);padding:6px 0"><b>${h.action}</b> <span class="muted xs">• ${dateTime(h.created_at)} • ${h.user_name}</span>${h.details ? html`<div class="xs muted">${h.details}</div>` : ''}</div>`) : html`<p class="muted small" style="margin:0">—</p>`}</div></div>`);
   main.addEventListener('click', async (e) => {
     const x = e.target;
