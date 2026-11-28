@@ -43,6 +43,25 @@ function reportFields(b) {
   };
   if (!f.period_from || !f.period_to) throw bad('حدد فترة التقرير');
   if (f.period_to < f.period_from) throw bad('نهاية الفترة قبل بدايتها');
+  // Goal-based review: the exact metrics used (custom ones included) and the edited analysis.
+  if (b.goal !== undefined) f.goal = oneOf(b.goal, ['views', 'whatsapp', 'sales', 'leads', 'engagement', 'other'], 'other');
+  if (Array.isArray(b.metrics)) {
+    const UNITS = ['num', 'sar', 'pct', 'x'];
+    const list = b.metrics.slice(0, 40).map((m) => ({
+      key: String(m.key || '').replace(/[^a-z0-9_]/gi, '').slice(0, 40) || 'custom', label: reqStr(m.label, 'اسم المؤشر', 60), unit: UNITS.includes(m.unit) ? m.unit : 'num',
+      value: m.value === null || m.value === '' || m.value === undefined ? null : numOrNull(m.value), auto: !!m.auto, ...(m.custom ? { custom: true } : {}),
+    }));
+    f.metrics = JSON.stringify(list);
+    // keep the classic columns filled for lists, comparisons and older screens
+    const v = Object.fromEntries(list.filter((m) => m.value !== null).map((m) => [m.key, m.value]));
+    f.spend = v.spend ?? null; f.impressions = v.impressions != null ? Math.round(v.impressions) : null; f.clicks = v.clicks != null ? Math.round(v.clicks) : null;
+    f.orders = v.orders != null ? Math.round(v.orders) : null; f.sales = v.sales ?? null;
+  }
+  if (b.analysis && typeof b.analysis === 'object') {
+    const a = Object.fromEntries(['highlights', 'strengths', 'improvements', 'recommendations'].map((k) => [k, str(b.analysis[k], 4000)]));
+    f.analysis = JSON.stringify(a);
+    f.summary = a.highlights; f.recommendations = a.recommendations;
+  }
   return f;
 }
 
@@ -232,7 +251,16 @@ export const workRoutes = {
     const r = await ctx.env.DB.prepare('SELECT r.*, c.name AS client_name, c.store_name, c.logo FROM reports r JOIN clients c ON c.id = r.client_id WHERE r.id = ?').bind(ctx.params.id).first();
     if (!r) throw notFound('التقرير غير موجود');
     const prev = await ctx.env.DB.prepare('SELECT * FROM reports WHERE client_id = ? AND platform = ? AND id != ? AND period_to <= ? ORDER BY period_to DESC, created_at DESC LIMIT 1').bind(r.client_id, r.platform, r.id, r.period_from).first();
-    return json({ report: r, previous: prev || null });
+    const parse = (x) => (x ? { ...x, metrics: x.metrics ? JSON.parse(x.metrics) : null, analysis: x.analysis ? JSON.parse(x.analysis) : null } : null);
+    const c = await ctx.env.DB.prepare('SELECT business_type, ad_goal FROM clients WHERE id = ?').bind(r.client_id).first();
+    return json({ report: { ...parse(r), business_type: c?.business_type || null, client_goal: c?.ad_goal || null }, previous: parse(prev) });
+  },
+  // Most recent review of a client (to compare the new one with), optionally for a given goal.
+  'GET /api/clients/:id/last-review': async (ctx) => {
+    if (!can(ctx, 'reports.view') && !can(ctx, 'reports.create')) need(ctx, 'reports.view');
+    const goal = ctx.url.searchParams.get('goal');
+    const r = await ctx.env.DB.prepare(`SELECT * FROM reports WHERE client_id = ? ${goal ? 'AND goal = ?' : ''} ORDER BY period_to DESC, created_at DESC LIMIT 1`).bind(...[ctx.params.id, goal].filter(Boolean)).first();
+    return json({ report: r ? { ...r, metrics: r.metrics ? JSON.parse(r.metrics) : null } : null });
   },
   'POST /api/reports': async (ctx) => {
     need(ctx, 'reports.create');

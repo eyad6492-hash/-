@@ -2,6 +2,7 @@ import { html, raw, icon, mount, money, n, logo, date, dateShort, empty, debounc
 import { get, put, lookups } from '../api.js';
 import { can, setTitle, go } from '../app.js';
 import { CLIENT_STATUS, PLATFORMS } from '../shared.js';
+import { GOALS } from '../goals.js';
 import { clientForm } from '../forms.js';
 
 export const STATUS_BADGE = { active: 'b-green', expiring: 'b-gold', expired: 'b-red', stopped: 'b-gray', frozen: 'b-blue', late: 'b-red', partial: 'b-gold', renewal: 'b-purple', former: 'b-gray' };
@@ -15,7 +16,7 @@ export function clientRow(c, extra = '') {
     <a class="row grow" href="#/clients/${c.id}" style="min-width:0;gap:12px;color:inherit">
     ${logo(c)}
     <div class="it-body"><div class="it-title">${c.name}</div>
-      <div class="it-sub">${[c.store_name, c.business_type, (c.platforms || []).join(' / ')].filter(Boolean).join(' • ') || '—'}</div>
+      <div class="it-sub">${[c.store_name, c.business_type, c.ad_goal ? '🎯 ' + GOALS[c.ad_goal] : null, (c.platforms || []).join(' / ')].filter(Boolean).join(' • ') || '—'}</div>
       <div class="xs muted" style="margin-top:2px">${c.tenure ? html`<span style="color:var(--cyan)">${icon('clock', 'sm')} ${c.tenure.label}</span>` : ''}${c.sub ? html`${c.tenure ? ' • ' : ''}${c.sub.open ? html`مفتوح${c.sub.next_due ? ` • الدفعة ${dateShort(c.sub.next_due)}` : ''}` : html`ينتهي ${date(c.sub.end_date)}`}${c.sub.remaining > 0 ? html` • <span style="color:var(--gold)">مستحق ${money(c.sub.remaining, 0)}</span>` : ''}` : ''}</div>
     </div>
     <div class="stack" style="gap:4px;justify-items:end">${statusBadge(c.status_display)}${extra}</div>
@@ -26,7 +27,7 @@ export default async function clientsPage(main, _p, q, stale) {
   setTitle('العملاء');
   const [{ items }, cats] = await Promise.all([get('/api/clients'), lookups.categories()]);
   if (stale()) return;
-  const st = { f: q.f || 'all', q: q.q || '', sort: 'recent', platform: '', cat: q.cat || '', tag: '', qc: q.qc || 'all' };
+  const st = { f: q.f || 'all', q: q.q || '', sort: 'recent', platform: '', cat: q.cat || '', tag: '', qc: q.qc || 'all', goal: q.goal || '' };
   const tags = [...new Set(items.flatMap((c) => c.tags))];
 
   mount(main, html`
@@ -54,11 +55,12 @@ export default async function clientsPage(main, _p, q, stale) {
     if (st.platform) r = r.filter((c) => c.platforms.includes(st.platform));
     if (st.cat) r = r.filter((c) => c.category_ids.includes(st.cat));
     if (st.tag) r = r.filter((c) => c.tags.includes(st.tag));
+    if (st.goal) r = r.filter((c) => (st.goal === 'none' ? !c.ad_goal : c.ad_goal === st.goal));
     if (st.qc === 'todo') r = r.filter((c) => !c.checked_today);
     if (st.qc === 'done') r = r.filter((c) => c.checked_today);
     const by = { name: (a, b) => a.name.localeCompare(b.name, 'ar'), due: (a, b) => (b.sub?.remaining || 0) - (a.sub?.remaining || 0), end: (a, b) => (a.sub?.end_date || '9999').localeCompare(b.sub?.end_date || '9999'), start: (a, b) => (b.sub?.start_date || '').localeCompare(a.sub?.start_date || ''), recent: () => 0 }[st.sort];
     r = [...r].sort(by);
-    main.querySelector('[data-count]').textContent = `${r.length} عميل` + (st.cat ? ` • ${cats.find((c) => c.id === st.cat)?.name || ''}` : '') + (st.platform ? ` • ${st.platform}` : '') + (st.tag ? ` • #${st.tag}` : '');
+    main.querySelector('[data-count]').textContent = `${r.length} عميل` + (st.cat ? ` • ${cats.find((c) => c.id === st.cat)?.name || ''}` : '') + (st.platform ? ` • ${st.platform}` : '') + (st.tag ? ` • #${st.tag}` : '') + (st.goal ? ` • 🎯 ${GOALS[st.goal] || 'غير محدد'}` : '');
     mount(listEl, r.length ? r.map((c) => clientRow(c)) : empty(items.length ? 'لا توجد نتائج مطابقة' : 'لا يوجد عملاء بعد — ابدأ بإضافة أول عميل', 'users', can('clients.create') && !items.length ? html`<button class="btn primary" data-add>${icon('user_plus')} إضافة عميل</button>` : ''));
   };
   const qcSummary = () => {
@@ -95,11 +97,12 @@ export default async function clientsPage(main, _p, q, stale) {
         title: 'تصفية العملاء',
         body: html`<div class="form-grid">${field('المنصة', sel('platform', PLATFORMS, st.platform, { empty: 'كل المنصات' }))}
           ${field('التصنيف', sel('cat', cats.map((c) => ({ v: c.id, l: `${c.name} (${c.count})` })), st.cat, { empty: 'كل التصنيفات' }))}
+          ${field('الهدف الإعلاني', sel('goal', [...Object.entries(GOALS).map(([v, l]) => ({ v, l: `${l} (${items.filter((c) => c.ad_goal === v).length})` })), { v: 'none', l: 'غير محدد' }], st.goal, { empty: 'كل الأهداف' }))}
           ${tags.length ? field('الوسم', sel('tag', tags, st.tag, { empty: 'كل الوسوم' })) : ''}</div>`,
         foot: html`<button class="btn ghost" data-reset>مسح</button><button class="btn primary" data-ok>تطبيق</button>`,
         onMount: (el, close) => {
-          el.querySelector('[data-ok]').addEventListener('click', () => close({ platform: el.querySelector('[name=platform]').value, cat: el.querySelector('[name=cat]').value, tag: el.querySelector('[name=tag]')?.value || '' }));
-          el.querySelector('[data-reset]').addEventListener('click', () => close({ platform: '', cat: '', tag: '' }));
+          el.querySelector('[data-ok]').addEventListener('click', () => close({ platform: el.querySelector('[name=platform]').value, cat: el.querySelector('[name=cat]').value, tag: el.querySelector('[name=tag]')?.value || '', goal: el.querySelector('[name=goal]').value }));
+          el.querySelector('[data-reset]').addEventListener('click', () => close({ platform: '', cat: '', tag: '', goal: '' }));
         },
       });
       if (r) { Object.assign(st, r); draw(); }

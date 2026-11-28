@@ -2,6 +2,7 @@
 import { html, raw, icon, field, inp, sel, ta, checks, formSheet, sheet, toast, readImageAsDataURL, esc, moneyText, date, logo } from './ui.js';
 import { get, post, put, lookups, invalidate } from './api.js';
 import { state } from './app.js';
+import { GOALS } from './goals.js';
 import { BILLING_MODELS, PLATFORMS, PAY_METHODS, PAY_TYPES, TASK_PRIORITY, TASK_STATUS, RECURRENCE, CAMPAIGN_STATUS, VAULT_TYPES, SUB_TYPES, BILLING_MODES, addMonths, addDays, diffDays, tenure, defaultFirstDue } from './shared.js';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: state.settings.timezone || 'Asia/Riyadh' }).format(new Date());
@@ -30,6 +31,7 @@ export async function clientForm(c = {}) {
       ${field('اسم المتجر / النشاط التجاري', inp('store_name', c.store_name))}
       ${field('نوع النشاط', inp('business_type', c.business_type, { ph: 'عطور، مطعم، ملابس…' }))}
       ${field('نوع التعامل', sel('billing_model', BILLING_MODELS, c.billing_model || 'subscription'))}
+      ${field('الهدف الإعلاني', sel('ad_goal', GOALS, c.ad_goal || '', { empty: 'غير محدد' }))}
       ${field('رقم الجوال', inp('phone', c.phone, { type: 'tel', ph: '05xxxxxxxx' }))}
       ${field('البريد الإلكتروني', inp('email', c.email, { type: 'email' }))}
     </div>
@@ -70,7 +72,7 @@ export async function clientForm(c = {}) {
     onSubmit: async (d, el) => {
       const rows = (sel2) => [...el.querySelectorAll(sel2)];
       const body = {
-        name: d.name, store_name: d.store_name, business_type: d.business_type, billing_model: d.billing_model, phone: d.phone, email: d.email,
+        name: d.name, store_name: d.store_name, business_type: d.business_type, billing_model: d.billing_model, ad_goal: d.ad_goal || null, phone: d.phone, email: d.email,
         category_ids: d.category_ids || [], tags: String(d.tags || '').split(/[,،]/).map((s) => s.trim()).filter(Boolean), platforms: d.platforms || [],
         store_url: d.store_url, tiktok_url: d.tiktok_url, tiktok_ads_url: d.tiktok_ads_url, start_date: d.start_date || null, daily_budget: d.daily_budget,
         followup_every: d.followup_every, next_contact_date: d.next_contact_date || null, notes: d.notes, logo: d.logo || null,

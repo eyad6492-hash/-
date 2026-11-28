@@ -583,6 +583,42 @@ async function main() {
     assert.equal(todayIn('Asia/Riyadh', new Date('2026-11-28T21:00:00Z')), '2026-11-29');
   });
 
+  console.log('\nv1.7 — الهدف الإعلاني والمراجعة الذكية');
+  let gc, rv;
+  await test('حفظ الهدف الإعلاني للعميل وتعديله', async () => {
+    gc = ok(await owner('POST', '/api/clients', { name: 'هدف واتساب', ad_goal: 'whatsapp' }), 'c').id;
+    assert.equal(ok(await owner('GET', `/api/clients/${gc}`), 'g').client.ad_goal, 'whatsapp');
+    ok(await owner('PUT', `/api/clients/${gc}`, { ad_goal: 'leads' }), 'e');
+    assert.equal(ok(await owner('GET', `/api/clients/${gc}`), 'g').client.ad_goal, 'leads');
+    ok(await owner('PUT', `/api/clients/${gc}`, { ad_goal: 'hack' }), 'invalid');
+    assert.equal(ok(await owner('GET', `/api/clients/${gc}`), 'g').client.ad_goal, null);
+    ok(await owner('PUT', `/api/clients/${gc}`, { ad_goal: 'whatsapp' }), 'back');
+  });
+  await test('مراجعة بهدف مختلف تحفظ نموذجها ومؤشراتها وتحليلها دون تغيير هدف العميل', async () => {
+    const metrics = [{ key: 'leads', label: 'عدد العملاء المحتملين', unit: 'num', value: 40 }, { key: 'cpl', label: 'CPL', unit: 'sar', value: 25, auto: true },
+      { key: 'spend', label: 'المبلغ المصروف', unit: 'sar', value: 1000 }, { key: 'c1', label: 'زيارات المعرض', unit: 'num', value: 7, custom: true }];
+    rv = ok(await owner('POST', '/api/reports', { client_id: gc, platform: 'Snapchat', period_from: addD(today, -7), period_to: today, goal: 'leads', metrics, analysis: { highlights: 'تم جمع 40 عميل محتمل', strengths: '', improvements: '', recommendations: 'متابعة' }, notes: 'ملاحظة' }), 'r').id;
+    const r = ok(await owner('GET', `/api/reports/${rv}`), 'g').report;
+    assert.equal(r.goal, 'leads'); assert.equal(r.metrics.length, 4); assert.equal(r.metrics[3].label, 'زيارات المعرض'); assert.equal(r.metrics[3].custom, true);
+    assert.equal(r.analysis.highlights, 'تم جمع 40 عميل محتمل'); assert.equal(r.spend, 1000, 'classic column filled'); assert.equal(r.client_goal, 'whatsapp');
+    assert.equal(ok(await owner('GET', `/api/clients/${gc}`), 'g').client.ad_goal, 'whatsapp', 'client goal unchanged');
+  });
+  await test('آخر مراجعة لنفس الهدف (للمقارنة) والمراجعات القديمة تبقى كما هي', async () => {
+    const lr = ok(await owner('GET', `/api/clients/${gc}/last-review?goal=leads`), 'l').report; assert.equal(lr.id, rv);
+    assert.equal(ok(await owner('GET', `/api/clients/${gc}/last-review?goal=views`), 'l').report, null);
+    ok(await owner('PUT', `/api/clients/${gc}`, { ad_goal: 'sales' }), 'change goal');
+    const r = ok(await owner('GET', `/api/reports/${rv}`), 'g').report; assert.equal(r.goal, 'leads'); assert.equal(r.metrics[0].value, 40);
+    const legacy = ok(await owner('GET', '/api/reports'), 'all').items.find((x) => !x.goal); if (legacy) assert.equal(legacy.metrics, null);
+  });
+  await test('حسابات المراجعة لا تخترع أرقامًا', async () => {
+    const g = await import('../public/js/goals.js');
+    const l = g.templateFor('views'); l.find((m) => m.key === 'spend').value = 500;
+    assert.deepEqual(g.usedMetrics(l).map((m) => m.key), ['spend']);
+    const w = g.analyze('whatsapp', g.templateFor('whatsapp')); assert.deepEqual(Object.values(w).flat(), []);
+    const s = g.templateFor('sales'); for (const [k, v] of [['spend', 1500], ['orders', 45], ['sales', 18000], ['clicks', 3200]]) s.find((m) => m.key === k).value = v;
+    const u = Object.fromEntries(g.usedMetrics(s).map((m) => [m.key, m.value])); assert.equal(u.roas, 12); assert.equal(u.cpa, 33.33); assert.equal(u.ctr, undefined, 'no CTR without impressions');
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);

@@ -3,6 +3,7 @@ import { get, post, del, put, invalidate, lookups } from '../api.js';
 import { can, setTitle, go, refresh, state } from '../app.js';
 import { dueLabel, addDays, BILLING_MODELS, SUB_TYPES, BILLING_MODES, SUB_STATUS, PAY_STATUS, PAY_METHODS, PAY_TYPES, CAMPAIGN_STATUS, TASK_PRIORITY, TASK_STATUS, RATINGS, QUOTE_STATUS, computeMetrics } from '../shared.js';
 import * as F from '../forms.js';
+import { GOALS } from '../goals.js';
 import { statusBadge } from './clients.js';
 
 const diffD = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
@@ -42,7 +43,7 @@ export default async function clientPage(main, { id }, q, stale) {
         <div class="grow"><h2 style="margin:0;font-size:20px;font-weight:800">${c.name}</h2>
           <div class="muted small">${[c.store_name, c.business_type].filter(Boolean).join(' • ') || '—'}</div>
           ${c.tenure ? html`<div class="small" style="color:var(--cyan);margin-top:2px">${icon('clock', 'sm')} معك منذ ${c.tenure.label}</div>` : ''}
-          <div class="row wrap" style="gap:6px;margin-top:6px">${statusBadge(c.status_display)}${c.flags.filter((f) => f !== c.status_display).slice(0, 3).map((f) => statusBadge(f))}${c.billing_model === 'commission' ? html`<span class="badge b-cyan">نسبة / عمولة</span>` : ''}${c.tags.map((t) => html`<span class="badge b-purple">#${t}</span>`)}</div></div>
+          <div class="row wrap" style="gap:6px;margin-top:6px">${statusBadge(c.status_display)}${c.flags.filter((f) => f !== c.status_display).slice(0, 3).map((f) => statusBadge(f))}${c.ad_goal ? html`<span class="badge b-pink">🎯 ${GOALS[c.ad_goal]}</span>` : ''}${c.billing_model === 'commission' ? html`<span class="badge b-cyan">نسبة / عمولة</span>` : ''}${c.tags.map((t) => html`<span class="badge b-purple">#${t}</span>`)}</div></div>
         <button class="icon-btn" data-menu aria-label="خيارات">${icon('more')}</button>
       </div>
       <div class="grid-4" style="margin-top:14px">
@@ -88,7 +89,7 @@ export default async function clientPage(main, { id }, q, stale) {
         ${qaBtn('payment', 'coins', 'qc-gold', 'تسجيل دفعة', 'payments.create')}
         ${c.status === 'frozen' ? qaBtn('unfreeze', 'play', 'qc-green', 'فك التجميد', 'subscriptions.unfreeze') : qaBtn('freeze', 'pause', 'qc-orange', 'تجميد الاشتراك', 'subscriptions.freeze')}
         ${qaBtn('quote', 'file', 'qc-blue', 'عرض سعر', 'quotes.create')}
-        ${qaBtn('report', 'bars', 'qc-cyan', 'إنشاء تقرير', 'reports.create')}
+        ${qaBtn('report', 'bars', 'qc-cyan', 'مراجعة / تقرير', 'reports.create')}
         ${qaBtn('campaign', 'megaphone', 'qc-purple', 'إضافة حملة', 'campaigns.edit')}
         ${qaBtn('renew', 'refresh', 'qc-green', 'تجديد الاشتراك', 'subscriptions.edit')}
         ${qaBtn('task', 'checkSquare', 'qc-pink', 'إضافة مهمة', 'tasks.manage')}
@@ -101,7 +102,7 @@ export default async function clientPage(main, { id }, q, stale) {
       </div></div>`,
 
     info: () => html`<div class="card"><div class="kvlist">
-      ${[['اسم العميل', c.name], ['المتجر / النشاط', c.store_name], ['نوع النشاط', c.business_type], ['الجوال', c.phone ? html`<a class="num" href="tel:${c.phone}">${c.phone}</a>` : null], ['البريد', c.email],
+      ${[['اسم العميل', c.name], ['المتجر / النشاط', c.store_name], ['نوع النشاط', c.business_type], ['الهدف الإعلاني', c.ad_goal ? GOALS[c.ad_goal] : 'غير محدد'], ['الجوال', c.phone ? html`<a class="num" href="tel:${c.phone}">${c.phone}</a>` : null], ['البريد', c.email],
         ['التصنيفات', c.category_names || null], ['المنصات', c.platforms.join('، ')], ['بداية العمل الفعلي', c.start_date ? date(c.start_date) : null], ['مدة التعامل', c.tenure ? `${c.tenure.label} (${n(c.tenure.days, 0)} يوم)` : null], ['تنبيه الدفع', c.pay_alert_enabled ? `مفعّل — قبل ${c.pay_alert_days} أيام` : 'غير مفعّل'], ['الميزانية اليومية', c.daily_budget ? money(c.daily_budget) : null],
         ['المراجعة كل', `${c.followup_every} يوم`], ['موعد التواصل القادم', c.next_contact_date ? date(c.next_contact_date) : null], ['تاريخ الإضافة', dateTime(c.created_at)],
         ...c.custom_fields.map((x) => [x.label, x.value])].map(([k, v]) => html`<div><span>${k}</span><span>${v || '—'}</span></div>`)}

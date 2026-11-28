@@ -50,12 +50,19 @@ try {
   await page.goto(`${BASE}/#/reports/${rid}?saved=1`); await wait(900); await shot('91-report');
   const qid = await page.evaluate(async () => (await (await fetch('/api/quotes')).json()).items[0].id);
   await page.goto(`${BASE}/#/quotes/${qid}`); await wait(900); await shot('92-quote');
-  // quick report wizard end to end
-  await page.goto(`${BASE}/#/reports/new?client=demo_c2`); await wait(800);
-  await page.fill('[name=spend]', '1500'); await page.fill('[name=impressions]', '250000'); await page.fill('[name=clicks]', '3200'); await page.fill('[name=orders]', '45'); await page.fill('[name=sales]', '18000');
+  // goal-based review end to end (client goal → template, auto calc, analysis, report shows only used metrics)
+  await page.evaluate(() => fetch('/api/clients/demo_c2', { method: 'PUT', headers: { 'x-requested-with': 'mbcc', 'content-type': 'application/json' }, body: JSON.stringify({ ad_goal: 'sales' }) }));
+  await page.evaluate(() => localStorage.removeItem('mbcc_review_draft_v2'));
+  await page.goto(`${BASE}/#/reports/new?client=demo_c2`); await wait(1200);
+  const fill = async (k, v) => page.fill(`[data-key="${k}"] [data-mval]`, String(v));
+  await fill('spend', 1500); await fill('impressions', 250000); await fill('clicks', 3200); await fill('orders', 45); await fill('sales', 18000);
   await wait(200); await shot('93-report-step1');
-  const roas = await page.textContent('[data-metrics] .m-green .m-v'); if (!roas.includes('12.00x')) errors.push('[report] ROAS live calc wrong: ' + roas);
-  await page.click('[data-next]'); await page.click('[data-auto-summary]'); await page.click('[data-next]'); await wait(300); await shot('94-report-step3');
+  const roasHint = await page.textContent('[data-key="roas"]'); if (!roasHint.includes('12x')) errors.push('[review] ROAS live calc wrong: ' + roasHint);
+  await page.click('[data-key="videos"] [data-mhide]').catch(() => {});
+  await page.click('[data-next]'); await wait(300);
+  const hl = await page.inputValue('[name=an_highlights]'); if (!hl.includes('45 طلب')) errors.push('[review] analysis missing data-based highlight: ' + hl);
+  await page.click('[data-next]'); await wait(300); await shot('94-report-step3');
+  const paperTxt = await page.textContent('[data-paper]'); if (paperTxt.includes('عدد الفيديوهات') || paperTxt.includes('الميزانية')) errors.push('[review] empty metrics shown in report');
   await page.click('[data-save]'); await page.waitForSelector('.success-banner', { timeout: 10000 });
   // PDF generation
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.click('[data-pdf]')]);

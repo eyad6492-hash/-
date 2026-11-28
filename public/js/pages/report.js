@@ -2,6 +2,7 @@ import { html, icon, mount, n, fixed, date, kpi, toast, copyText, confirmBox } f
 import { get, del } from '../api.js';
 import { can, setTitle, go, state, identitySrc } from '../app.js';
 import { computeMetrics } from '../shared.js';
+import { GOALS, fmtMetric } from '../goals.js';
 import { exportPdf } from '../pdf.js';
 import { waLink } from './client.js';
 
@@ -15,7 +16,34 @@ function delta(cur, prev, invert = false) {
 }
 
 /** The printable report card (used in preview, view and PDF). */
+/** Goal-based review: only the metrics that were used and have values, plus the edited analysis. */
+function goalPaper(r, prev) {
+  const used = r.metrics.filter((x) => x.value !== null && x.value !== undefined);
+  const pv = prev?.metrics ? Object.fromEntries(prev.metrics.filter((x) => x.value != null).map((x) => [x.key, x.value])) : {};
+  const big = used.slice(0, 4), rest = used.slice(4);
+  const lowerIsBetter = new Set(['cpm', 'cpv', 'cost_per_message', 'cpa', 'cpc', 'cpl', 'cpe', 'spend']);
+  const d = (x) => (pv[x.key] != null && x.key !== 'budget' ? delta(x.value, pv[x.key], lowerIsBetter.has(x.key)) : '');
+  const a = r.analysis || {};
+  const show = state.settings.report_show_identity !== false;
+  return html`<div class="paper" data-paper>
+    <div class="p-head">
+      ${show ? html`<img src="${identitySrc()}" alt="">` : ''}
+      <div class="grow"><h2>تقرير أداء الحملة الإعلانية</h2><div class="p-meta"><b>${r.client_name || ''}</b>${r.store_name && r.store_name !== r.client_name ? ` • ${r.store_name}` : ''}${r.business_type ? ` • ${r.business_type}` : ''}</div>
+        <div class="p-meta">${r.platform} • الفترة: ${date(r.period_from)} – ${date(r.period_to)}</div>
+        <div class="p-goal">🎯 الهدف: ${GOALS[r.goal] || r.goal}</div></div>
+      ${r.logo ? html`<img src="${r.logo}" alt="" style="width:52px;height:52px;border-radius:12px">` : ''}
+    </div>
+    ${big.length ? html`<div class="p-grid">${big.map((x) => html`<div class="p-cell"><div class="k">${x.label}</div><div class="v num">${fmtMetric(x)}${d(x)}</div></div>`)}</div>` : ''}
+    ${rest.length ? html`<div class="p-grid4">${rest.map((x) => html`<div class="p-cell alt"><div class="k">${x.label}</div><div class="v num">${fmtMetric(x)}${d(x)}</div></div>`)}</div>` : ''}
+    ${[['highlights', '📊 أبرز النتائج'], ['strengths', '💪 نقاط القوة'], ['improvements', '🔧 فرص التحسين'], ['recommendations', '💡 توصيات الفترة القادمة']].map(([k, l]) => (lines(a[k]).length ? html`<div class="p-sec"><h4>${l}</h4><ul>${lines(a[k]).map((x) => html`<li>${x}</li>`)}</ul></div>` : ''))}
+    ${lines(r.notes).length ? html`<div class="p-sec"><h4>📝 ملاحظات الأداء</h4><ul>${lines(r.notes).map((x) => html`<li>${x}</li>`)}</ul></div>` : ''}
+    ${prev?.metrics ? html`<div class="p-sec"><p style="font-size:12px;color:#6b7097">مقارنة بالمراجعة السابقة (${date(prev.period_from)} – ${date(prev.period_to)})</p></div>` : ''}
+    <div class="p-foot"><span>${state.settings.provider_name || state.settings.app_name || 'Media Buyer Control Center'}${state.settings.provider_title ? ' • ' + state.settings.provider_title : ''}</span><span>${state.settings.report_footer || ''}</span></div>
+  </div>`;
+}
+
 export function reportPaper(r, prev) {
+  if (Array.isArray(r.metrics)) return goalPaper(r, prev);
   const m = computeMetrics(r), pm = prev ? computeMetrics(prev) : {};
   const notes = lines(r.notes), recs = lines(r.recommendations);
   const cur = state.settings.currency_symbol || 'ر.س';
@@ -52,6 +80,13 @@ export function reportPaper(r, prev) {
 }
 
 export function whatsappText(r) {
+  if (Array.isArray(r.metrics)) {
+    const a = r.analysis || {};
+    const out = ['*تقرير أداء الحملة الإعلانية*', '', `العميل: ${r.client_name}`, `الفترة: ${date(r.period_from)} - ${date(r.period_to)}`, `المنصة: ${r.platform}`, `الهدف: ${GOALS[r.goal] || r.goal}`, ''];
+    for (const x of r.metrics.filter((y) => y.value != null)) out.push(`${x.label}: ${fmtMetric(x)}`);
+    for (const [k, l] of [['highlights', 'أبرز النتائج'], ['strengths', 'نقاط القوة'], ['improvements', 'فرص التحسين'], ['recommendations', 'التوصيات']]) if (lines(a[k]).length) out.push('', `*${l}:*`, ...lines(a[k]).map((x) => `• ${x}`));
+    return out.join('\n').trim();
+  }
   const m = computeMetrics(r), cur = 'ريال';
   const out = ['*تقرير أداء الحملة الإعلانية*', '', `العميل: ${r.client_name}`, '', `الفترة: ${date(r.period_from)} - ${date(r.period_to)}`, '', `المنصة: ${r.platform}`, ''];
   const add = (l, v) => { if (v !== null && v !== undefined && v !== '—') out.push(`${l}: ${v}`, ''); };

@@ -31,6 +31,7 @@ function clientFields(b, partial = false) {
     logo: b.logo !== undefined ? (b.logo && /^data:image\/(png|jpe?g|webp);base64,/.test(b.logo) && b.logo.length < 400000 ? b.logo : null) : undefined,
     custom_fields: b.custom_fields !== undefined ? jsonArr((b.custom_fields || []).filter((x) => x && x.label).map((x) => ({ label: str(x.label, 60), value: str(x.value, 500) }))) : undefined,
   };
+  if (b.ad_goal !== undefined) f.ad_goal = oneOf(b.ad_goal, ['views', 'whatsapp', 'sales', 'leads', 'engagement', 'other'], null);
   if (b.billing_model !== undefined) f.billing_model = oneOf(b.billing_model, ['subscription', 'commission'], 'subscription');
   if (b.status !== undefined) f.status = oneOf(b.status, CLIENT_STATUSES, 'active');
   return f;
