@@ -34,7 +34,7 @@ export async function render(view, { isCurrent }) {
       <button class="big-btn ${canOut ? 'primary' : ''}" data-out ${canOut ? '' : 'disabled'}>
         <span class="ic">${icon('logout', 'lg')}</span><span><b>تسجيل انصراف</b><small>${canOut ? 'عند نهاية الدوام' : 'سجّل الحضور أولاً'}</small></span></button>
       <button class="big-btn wide" data-inv>
-        <span class="ic">${icon('camera', 'lg')}</span><span style="flex:1"><b>تسجيل فاتورة</b><small>صوّر الفاتورة وأدخل المبلغ</small></span>${icon('plus', 'lg')}</button>
+        <span class="ic">${icon('camera', 'lg')}</span><span style="flex:1"><b>تسجيل فاتورة</b><small>خدمات حلاقة أو مبيعات منتجات</small></span>${icon('plus', 'lg')}</button>
     </div>
 
     <h3 class="section-title">دخلي</h3>
@@ -43,6 +43,10 @@ export async function render(view, { isCurrent }) {
       <div class="kpi"><div class="lbl">هذا الأسبوع</div><div class="val">${money(d.income.week.sales)}</div><div class="sub"><span class="num">${d.income.week.count}</span> فاتورة • حصتي ${n(d.income.week.barber_due)}</div></div>
       <div class="kpi"><div class="lbl">هذا الشهر</div><div class="val">${money(d.income.month.sales)}</div><div class="sub"><span class="num">${d.income.month.count}</span> فاتورة • حصتي ${n(d.income.month.barber_due)}</div></div>
     </div>
+
+    ${d.income.month_by_type && (d.income.month_by_type.service.count || d.income.month_by_type.product.count) ? html`<div class="grid g2" style="margin-top:12px">
+      <div class="kpi"><div class="lbl">${icon('scissors', 'sm')} خدمات الشهر</div><div class="val" style="font-size:18px">${money(d.income.month_by_type.service.sales)}</div><div class="sub">عمولتي ${n(d.income.month_by_type.service.commission)} • <span class="num">${d.income.month_by_type.service.count}</span> فاتورة</div></div>
+      <div class="kpi"><div class="lbl">${icon('box', 'sm')} منتجات الشهر</div><div class="val" style="font-size:18px">${money(d.income.month_by_type.product.sales)}</div><div class="sub">عمولتي ${n(d.income.month_by_type.product.commission)} • <span class="num">${d.income.month_by_type.product.units}</span> قطعة</div></div></div>` : ''}
 
     <h3 class="section-title">مستحقاتي</h3>
     <a class="card gold-edge" href="#/me/dues" style="display:block">

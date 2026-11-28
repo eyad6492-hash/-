@@ -36,6 +36,11 @@ export function reportHtml(s, { periodType = 'custom', includeImages = false } =
         <div class="box"><span>المتبقي للفترة</span><b>${sar(f.remaining)}</b></div>
         <div class="box hl"><span>الرصيد المتبقي الإجمالي</span><b>${sar(f.balance_all_time)}</b></div>
       </div>
+      ${s.by_type ? html`<h2>خدمات الحلاقة ومبيعات المنتجات</h2>
+      <table class="no-break"><thead><tr><th>النوع</th><th>عدد الفواتير</th><th>الكمية</th><th>المبيعات</th><th>عمولة الحلاق</th><th>صافي المحل</th></tr></thead><tbody>
+        <tr><td>خدمات الحلاقة</td><td class="n">${s.by_type.service.count}</td><td class="n">${s.by_type.service.units}</td><td class="n">${n(s.by_type.service.sales)}</td><td class="n">${n(s.by_type.service.commission)}</td><td class="n">${n(s.by_type.service.shop)}</td></tr>
+        <tr><td>مبيعات المنتجات</td><td class="n">${s.by_type.product.count}</td><td class="n">${s.by_type.product.units}</td><td class="n">${n(s.by_type.product.sales)}</td><td class="n">${n(s.by_type.product.commission)}</td><td class="n">${n(s.by_type.product.shop)}</td></tr></tbody>
+        <tfoot><tr><td>الإجمالي</td><td class="n">${s.by_type.all.count}</td><td class="n">${s.by_type.all.units}</td><td class="n">${n(s.by_type.all.sales)}</td><td class="n">${n(s.by_type.all.commission)}</td><td class="n">${n(s.by_type.all.shop)}</td></tr></tfoot></table>` : ''}
       ${days.length > 1 ? html`<div class="no-break" style="margin-top:14px"><div style="font-size:11px;color:#7a7064;margin-bottom:4px">المبيعات اليومية</div>
         <div class="bars">${days.map((d) => html`<i style="height:${((byDay[d] || 0) / max) * 100}%" title="${d}"></i>`)}</div>
         <div style="display:flex;justify-content:space-between;font-size:10px;color:#7a7064" class="n"><span>${days[0]}</span><span>${days[days.length - 1]}</span></div></div>` : ''}
@@ -58,9 +63,9 @@ export function reportHtml(s, { periodType = 'custom', includeImages = false } =
           <td>${r.late_minutes ? minutesLabel(r.late_minutes) : '—'}</td><td>${r.worked_minutes ? minutesLabel(r.worked_minutes) : '—'}</td><td>${statusText(r.status)}</td></tr>`)}</tbody></table>
 
       <h2>جدول الفواتير</h2>
-      ${s.invoices.length ? html`<table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>الوقت</th><th>المبلغ</th><th>نسبة الحلاق</th><th>مستحق الحلاق</th><th>مستحق المحل</th><th>الحالة</th></tr></thead>
-        <tbody>${s.invoices.map((i) => html`<tr style="${i.counted ? '' : 'color:#a39a8c'}"><td class="n">#${i.number}</td><td class="n">${i.work_date}</td><td class="n">${clock(i.created_at)}</td><td class="n">${n(i.amount)}</td><td class="n">${n(i.barber_rate)}%</td><td class="n">${n(i.barber_share)}</td><td class="n">${n(i.shop_share)}</td><td>${INVOICE_STATUS[i.status]}</td></tr>`)}</tbody>
-        <tfoot><tr><td colspan="3">الإجمالي المحتسب</td><td class="n">${n(f.sales)}</td><td></td><td class="n">${n(f.barber_due)}</td><td class="n">${n(f.shop_share)}</td><td></td></tr></tfoot></table>
+      ${s.invoices.length ? html`<table><thead><tr><th>رقم الفاتورة</th><th>النوع</th><th>التاريخ</th><th>الوقت</th><th>البنود</th><th>المبلغ</th><th>العمولة</th><th>مستحق الحلاق</th><th>مستحق المحل</th><th>الدفع</th><th>الحالة</th></tr></thead>
+        <tbody>${s.invoices.map((i) => html`<tr style="${i.counted ? '' : 'color:#a39a8c'}"><td class="n">#${i.number}</td><td>${i.invoice_type === 'product' ? 'منتجات' : 'خدمات'}</td><td class="n">${i.work_date}</td><td class="n">${clock(i.created_at)}</td><td style="white-space:normal;max-width:170px">${i.service_type || '—'}</td><td class="n">${n(i.amount)}</td><td class="n">${i.commission_mode === 'per_item' ? 'حسب البند' : n(i.barber_rate) + '%'}</td><td class="n">${n(i.barber_share)}</td><td class="n">${n(i.shop_share)}</td><td>${i.payment_method || '—'}</td><td>${INVOICE_STATUS[i.status]}</td></tr>`)}</tbody>
+        <tfoot><tr><td colspan="5">الإجمالي المحتسب</td><td class="n">${n(f.sales)}</td><td></td><td class="n">${n(f.barber_due)}</td><td class="n">${n(f.shop_share)}</td><td colspan="2"></td></tr></tfoot></table>
         ${counted.length !== s.invoices.length ? html`<div style="font-size:11px;color:#7a7064;margin-top:4px">الفواتير الباهتة غير محتسبة مالياً (${s.salon.count_mode === 'on_approve' ? 'تُحتسب بعد الاعتماد فقط' : 'مرفوضة'}).</div>` : ''}`
       : html`<div style="color:#7a7064">لا توجد فواتير في هذه الفترة.</div>`}
 

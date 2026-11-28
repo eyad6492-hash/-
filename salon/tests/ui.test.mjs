@@ -113,10 +113,11 @@ async function main() {
     await a.fill('.sheet [name=full_name]', 'سعد'); await a.fill('.sheet [name=email]', 'saad@salon.test'); await a.fill('.sheet [name=password]', 'Temp12345'); await a.fill('.sheet [name=barber_rate]', '60');
     await shot(a, '14-add-employee'); await a.click('.sheet [data-submit]'); await a.waitForURL(/#\/employees\/u_/);
   });
-  await step('الحضور: اللوحة والسجل', async () => {
+  await step('الحضور: اللوحة والسجل', async () => { try {
     await a.goto(BASE + '/#/attendance'); await a.waitForSelector('.list .row'); await shot(a, '15-attendance-board');
-    await a.goto(BASE + '/#/attendance?tab=log'); await a.waitForSelector('.list .row'); await a.click('.list .row'); await a.waitForSelector('.sheet .map-frame'); await shot(a, '16-attendance-detail'); await a.keyboard.press('Escape');
-  });
+    const dd = (k) => new Date(Date.now() + 3 * 3600e3 + k * 864e5).toISOString().slice(0, 10); // wide range: the test shift may start just after midnight
+    await a.goto(BASE + `/#/attendance?tab=log&from=${dd(-3)}&to=${dd(2)}`); await a.waitForSelector('.list .row'); await a.click('.list .row'); await a.waitForSelector('.sheet .map-frame'); await shot(a, '16-attendance-detail'); await a.keyboard.press('Escape');
+  } catch (e) { await shot(a, 'fail-attendance'); console.log('URL', a.url()); throw e; } });
   await step('مراجعة الفواتير واعتمادها', async () => {
     await a.goto(BASE + '/#/invoices?pending=1'); await a.waitForSelector('.list a.row'); await shot(a, '17-invoices-review');
     await a.click('.list a.row'); await a.waitForSelector('#acts'); await shot(a, '18-invoice-review-detail');
@@ -143,6 +144,62 @@ async function main() {
   });
   await step('اعتماد طلب الإجازة', async () => {
     await a.goto(BASE + '/#/leaves'); await a.waitForSelector('[data-a]'); await a.click('[data-a]'); await a.click('.sheet [data-submit]'); await toastText(a); await shot(a, '23-leaves');
+  });
+  // ---------- services / products with per-item commission ----------
+  await step('الإدارة: إضافة خدمة بعمولة مستقلة من الواجهة', async () => {
+    await a.goto(BASE + '/#/catalog?kind=service'); await a.waitForSelector('[data-new]'); await a.click('[data-new]');
+    await a.fill('.sheet [name=name]', 'قص الشعر'); await a.fill('.sheet [name=price]', '50');
+    await a.selectOption('.sheet [name=commission_type]', 'percent'); await a.fill('.sheet [name=commission_value]', '40');
+    const prev = await a.textContent('.sheet [data-prev]'); if (!/20/.test(prev)) throw new Error(prev);
+    await shot(a, '35-catalog-add-service');
+    await a.click('.sheet [data-submit]'); await toastText(a, /تم الحفظ/);
+    // the rest through the API (same endpoints the page uses)
+    await a.evaluate(async () => {
+      const h = { 'content-type': 'application/json', 'x-requested-with': 'mvs' };
+      const add = (b) => fetch('/api/catalog', { method: 'POST', headers: h, body: JSON.stringify(b) });
+      await add({ kind: 'service', name: 'حلاقة اللحية', price: 30, commission_type: 'fixed', commission_value: 10 });
+      await add({ kind: 'service', name: 'تنظيف البشرة', price: 80, commission_type: 'percent', commission_value: 20 });
+      await add({ kind: 'product', name: 'واكس', price: 40, commission_type: 'percent', commission_value: 10, track_stock: true, stock_qty: 6, low_stock_at: 2 });
+      await add({ kind: 'product', name: 'زيت شعر', price: 60, commission_type: 'fixed', commission_value: 5 });
+    });
+    await a.goto(BASE + '/#/catalog?kind=product'); await a.waitForSelector('.list .row'); await shot(a, '36-catalog-products');
+  });
+  await step('الحلاق: فاتورة خدمات (بطاقات النوع ← الخدمات ← العمولة تلقائياً)', async () => {
+    await b.goto(BASE + '/#/me'); await b.waitForSelector('[data-inv]'); await b.click('[data-inv]');
+    await b.waitForSelector('.sheet [data-type="service"]'); await shot(b, '37-invoice-type-cards');
+    await b.click('.sheet [data-type="service"]');
+    await b.click('.sheet .pick:has-text("قص الشعر") [data-plus]');
+    await b.click('.sheet .pick:has-text("حلاقة اللحية") [data-toggle]');
+    const tot = await b.textContent('.sheet [data-total]'), com = await b.textContent('.sheet [data-com]');
+    if (!/80/.test(tot) || !/30/.test(com)) throw new Error(`total ${tot} commission ${com}`);
+    await b.setInputFiles('.sheet [data-gal]', INVOICE_IMG); await b.waitForSelector('.sheet .photo-drop.has img');
+    await shot(b, '38-invoice-services');
+    await b.click('.sheet [data-save]'); const t = await toastText(b, /تم حفظ الفاتورة|صورة|اختر|خطأ/); if (!/عمولتك 30/.test(t)) throw new Error(t);
+  });
+  await step('الحلاق: فاتورة منتجات بالكميات وخصم المخزون', async () => {
+    await b.click('[data-inv]'); await b.waitForSelector('.sheet [data-type="product"]'); await b.click('.sheet [data-type="product"]');
+    for (let k = 0; k < 3; k++) await b.click('.sheet .pick:has-text("واكس") [data-plus]');
+    await b.click('.sheet .pick:has-text("زيت شعر") [data-plus]');
+    await b.click('.sheet [data-pay] [data-m="مدى / شبكة"]');
+    const tot = await b.textContent('.sheet [data-total]'), com = await b.textContent('.sheet [data-com]');
+    if (!/180/.test(tot) || !/17/.test(com)) throw new Error(`total ${tot} commission ${com}`);
+    await b.setInputFiles('.sheet [data-gal]', INVOICE_IMG); await b.waitForSelector('.sheet .photo-drop.has img');
+    await shot(b, '39-invoice-products');
+    await b.click('.sheet [data-save]'); const t = await toastText(b, /180 ر.س|صورة|اختر|متوفرة|خطأ/); if (!/تم حفظ الفاتورة/.test(t)) throw new Error(t);
+    const st = await a.evaluate(() => fetch('/api/catalog?manage=1').then((r) => r.json()));
+    const wax = st.items.find((i) => i.name === 'واكس'); if (wax.stock_qty !== 3) throw new Error('stock ' + wax.stock_qty);
+  });
+  await step('الإدارة: تفاصيل فاتورة المنتجات (النوع، البنود، الكميات، العمولة، الدفع)', async () => {
+    await a.goto(BASE + '/#/invoices?itype=product'); await a.waitForSelector('.list a.row'); await a.click('.list a.row');
+    await a.waitForSelector('.lines-tbl'); const txt = await a.textContent('#view');
+    for (const w of ['مبيعات منتجات', 'واكس', 'زيت شعر', 'مدى / شبكة', '180']) if (!txt.includes(w)) throw new Error('missing ' + w);
+    await shot(a, '40-invoice-products-detail');
+  });
+  await step('التقارير ولوحة التحكم: فصل الخدمات عن المنتجات + الفلاتر', async () => {
+    await a.goto(BASE + '/#/reports?type=day'); await a.waitForSelector('.kpi'); await shot(a, '41-reports-types');
+    await a.click('[data-it="product"]'); await a.waitForSelector('[data-it="product"].active'); await a.waitForTimeout(300);
+    const v = await a.textContent('[data-main-sales] .val'); if (!/180/.test(v)) throw new Error('product filter: ' + v);
+    await a.goto(BASE + '/#/dashboard'); await a.waitForSelector('[data-types]'); await shot(a, '42-dashboard-types');
   });
   await step('إغلاق اليوم', async () => {
     await a.goto(BASE + '/#/closures'); await a.click('[data-day]'); await a.waitForSelector('.sheet [data-prev] .grid'); await shot(a, '24-close-day');

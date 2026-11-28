@@ -38,6 +38,7 @@ const ROUTES = [
   R('/closures', () => import('./pages/closures.js'), { perm: ['closures.manage', 'closures.override'] }),
   R('/audit', () => import('./pages/audit.js'), { perm: ['audit.view'] }),
   R('/settings', () => import('./pages/settings.js'), { perm: ['settings.manage'] }),
+  R('/catalog', () => import('./pages/catalog.js'), { perm: ['catalog.manage'] }),
 ].map((r) => {
   const names = [];
   const re = new RegExp('^' + r.p.replace(/:[a-z]+/g, (m) => { names.push(m.slice(1)); return '([^/]+)'; }) + '$');
@@ -70,6 +71,7 @@ function menu() {
     { href: '#/employees', label: 'الموظفون', ic: 'users', perm: ['employees.view', 'employees.manage'] },
     { href: '#/attendance', label: 'الحضور والانصراف', ic: 'mapPin', perm: ['attendance.view'] },
     { href: '#/invoices', label: 'مراجعة الفواتير', ic: 'receipt', perm: ['invoices.view', 'invoices.review'] },
+    { href: '#/catalog', label: 'الخدمات والمنتجات والعمولات', ic: 'tag', perm: ['catalog.manage'] },
     { href: '#/dues', label: 'المستحقات والدفعات', ic: 'banknote', perm: ['payments.view'] },
     { href: '#/reports', label: 'التقارير العامة', ic: 'chart', perm: ['reports.view'] },
     { href: '#/emp-reports', label: 'تقارير الموظفين', ic: 'file', perm: ['employee_reports.manage'] },

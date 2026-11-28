@@ -25,6 +25,7 @@ export const PERMISSIONS = {
   'closures.override': 'التعديل بعد الإغلاق (مع توثيق)',
   'audit.view': 'سجل العمليات',
   'settings.manage': 'إعدادات الصالون والموقع',
+  'catalog.manage': 'الخدمات والمنتجات والعمولات والمخزون',
 };
 
 export const INVOICE_STATUS = {
@@ -254,3 +255,31 @@ export function polygonArea(poly) {
   let a = 0; for (let i = 0, j = xy.length - 1; i < xy.length; j = i++) a += (xy[j][0] + xy[i][0]) * (xy[j][1] - xy[i][1]);
   return Math.abs(a / 2);
 }
+
+// ---------------- Invoice types, catalogue & per-item commission ----------------
+export const INVOICE_TYPES = { service: 'خدمات حلاقة', product: 'مبيعات منتجات' };
+export const INVOICE_PAY_METHODS = ['نقداً', 'مدى / شبكة', 'Apple Pay', 'STC Pay', 'تحويل بنكي', 'أخرى'];
+export const COMMISSION_TYPES = { percent: 'نسبة مئوية %', fixed: 'مبلغ ثابت (ر.س) لكل وحدة' };
+
+/** Commission of one invoice line. percent = % of the line total; fixed = SAR per unit. Never exceeds the line total. */
+export function lineCommission(type, value, unitPrice, qty) {
+  const total = round2(Number(unitPrice) * Number(qty));
+  const c = type === 'fixed' ? round2(Number(value) * Number(qty)) : round2((total * Number(value)) / 100);
+  return Math.min(Math.max(0, c), total);
+}
+
+/** Builds priced lines + totals from catalogue items. items: [{item, qty, commission:{type,value}}] */
+export function priceLines(items) {
+  const lines = items.map(({ item, qty, commission }) => {
+    const line_total = round2(item.price * qty);
+    return {
+      item_id: item.id, kind: item.kind, name: item.name, unit_price: round2(item.price), quantity: qty, line_total,
+      commission_type: commission.type, commission_value: Number(commission.value),
+      commission_amount: lineCommission(commission.type, commission.value, item.price, qty),
+    };
+  });
+  const amount = round2(lines.reduce((n, l) => n + l.line_total, 0));
+  const barber_share = round2(lines.reduce((n, l) => n + l.commission_amount, 0));
+  return { lines, amount, barber_share, shop_share: round2(amount - barber_share), items_count: lines.reduce((n, l) => n + l.quantity, 0) };
+}
+export const commissionLabel = (type, value) => (type === 'fixed' ? `${value} ر.س/وحدة` : `${value}%`);

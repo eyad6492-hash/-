@@ -1,6 +1,6 @@
 import { bad, forbidden, json, newId, notFound, nowISO, readJson, dateOrNull, oneOf } from '../lib/util.js';
 import { auditStmt, need, needAny, notifyStmts } from '../lib/context.js';
-import { attendanceFor, invoiceTotals, paymentTotals, staffList, duesFor, countedClause } from '../lib/data.js';
+import { attendanceFor, invoiceTotals, paymentTotals, staffList, duesFor, countedClause , invoiceTypeTotals, sumTypes, emptyType } from '../lib/data.js';
 import { rateFor } from './employees.js';
 import { addDays, diffDays, eachDay, periodRange, round2, countedStatuses } from '../../public/js/shared.js';
 
@@ -13,11 +13,12 @@ function rangeFrom(ctx, defType = 'month') {
   return { from, to };
 }
 
-async function dailySeries(ctx, from, to, userId = null) {
+async function dailySeries(ctx, from, to, userId = null, type = null) {
   const c = countedClause(ctx);
   const args = [...c.args, from, to];
   let extra = '';
   if (userId) { extra = ' AND user_id = ?'; args.push(userId); }
+  if (type) { extra += ' AND invoice_type = ?'; args.push(type); }
   const { results } = await ctx.env.DB.prepare(
     `SELECT work_date, COUNT(*) AS count, SUM(amount) AS sales, SUM(barber_share) AS barber, SUM(shop_share) AS shop FROM invoices WHERE ${c.sql} AND work_date BETWEEN ? AND ?${extra} GROUP BY work_date`,
   ).bind(...args).all();
@@ -34,12 +35,13 @@ export async function employeeReportData(ctx, userId, from, to) {
   if (!emp) throw notFound('الموظف غير موجود');
   const st = countedStatuses(ctx.settings.invoice_count_mode);
   const [inv, pays, att, dues, rate] = await Promise.all([
-    db.prepare('SELECT i.id, i.number, i.work_date, i.created_at, i.amount, i.barber_rate, i.shop_rate, i.barber_share, i.shop_share, i.status, i.service_type, (SELECT group_concat(file_id) FROM invoice_images WHERE invoice_id = i.id) AS images FROM invoices i WHERE i.user_id = ? AND i.work_date BETWEEN ? AND ? ORDER BY i.created_at').bind(userId, from, to).all(),
+    db.prepare('SELECT i.id, i.number, i.work_date, i.created_at, i.amount, i.barber_rate, i.shop_rate, i.barber_share, i.shop_share, i.status, i.service_type, i.invoice_type, i.commission_mode, i.payment_method, i.items_count, (SELECT group_concat(file_id) FROM invoice_images WHERE invoice_id = i.id) AS images FROM invoices i WHERE i.user_id = ? AND i.work_date BETWEEN ? AND ? ORDER BY i.created_at').bind(userId, from, to).all(),
     db.prepare('SELECT id, amount, paid_on, method, reference FROM employee_payments WHERE user_id = ? AND voided = 0 AND paid_on BETWEEN ? AND ? ORDER BY paid_on').bind(userId, from, to).all(),
     attendanceFor(ctx, [userId], from, to),
     duesFor(ctx, userId, from, to),
     rateFor(db, userId, to),
   ]);
+  const types = sumTypes(await invoiceTypeTotals(ctx, { userId, from, to }));
   const invoices = inv.results.map((r) => ({ ...r, counted: st.includes(r.status), images: r.images ? r.images.split(',') : [] }));
   return {
     generated_at: nowISO(), from, to,
@@ -47,6 +49,7 @@ export async function employeeReportData(ctx, userId, from, to) {
     employee: emp,
     rate,
     financial: { ...dues.period, balance_all_time: dues.total.remaining },
+    by_type: types,
     attendance: att[userId],
     invoices,
     payments: pays.results,
@@ -61,6 +64,7 @@ export const reportRoutes = {
     const ids = staff.map((s) => s.id);
     const week = periodRange('week', today), month = periodRange('month', today);
     const prevMonthTo = addDays(month.from, -1), prevMonth = periodRange('month', prevMonthTo);
+    const [typeToday, typeMonth] = await Promise.all([invoiceTypeTotals(ctx, { from: today, to: today }), invoiceTypeTotals(ctx, { from: month.from, to: month.to })]);
     const [att, invToday, allInv, allPay, series, wk, mo, pm, pend] = await Promise.all([
       attendanceFor(ctx, ids, today, today),
       invoiceTotals(ctx, { from: today, to: today }),
@@ -95,6 +99,7 @@ export const reportRoutes = {
     const tot = (o) => ({ sales: sumObj(o, 'sales'), count: sumObj(o, 'count'), barber: sumObj(o, 'barber_due'), shop: sumObj(o, 'shop_share') });
     return json({
       today, counts, employees, series, pending: pend,
+      types: { today: sumTypes(typeToday), month: sumTypes(typeMonth) },
       today_totals: { ...tot(invToday), invoices_all: pend.invoices_today_all },
       week: { ...week, ...tot(wk) }, month: { ...month, ...tot(mo) }, prev_month: { ...prevMonth, ...tot(pm) },
       dues: { barber_due: sumObj(allInv, 'barber_due'), paid: sumObj(allPay, 'paid'), remaining: round2(sumObj(allInv, 'barber_due') - sumObj(allPay, 'paid')), shop_share: sumObj(allInv, 'shop_share') },
@@ -106,12 +111,21 @@ export const reportRoutes = {
     const { from, to } = rangeFrom(ctx);
     const staff = await staffList(ctx, { includeInactive: true });
     const ids = staff.map((s) => s.id);
-    const [inv, pay, att, series] = await Promise.all([invoiceTotals(ctx, { from, to }), paymentTotals(ctx, { from, to }), attendanceFor(ctx, ids, from, to), dailySeries(ctx, from, to)]);
-    const rows = staff.map((s) => ({ user: s, invoices: inv[s.id] || { count: 0, sales: 0, barber_due: 0, shop_share: 0 }, paid: pay[s.id]?.paid || 0, attendance: att[s.id].summary }))
-      .filter((r) => r.user.active || r.invoices.count);
+    const type = oneOf(ctx.url.searchParams.get('type'), ['service', 'product'], null);
+    const userFilter = ctx.url.searchParams.get('user_id') || null;
+    const [allInv, pay, att, series, typ] = await Promise.all([invoiceTotals(ctx, { from, to }), paymentTotals(ctx, { from, to }), attendanceFor(ctx, ids, from, to), dailySeries(ctx, from, to, userFilter, type), invoiceTypeTotals(ctx, { from, to })]);
+    // with a type filter, the invoice figures come from that type only
+    const inv = type ? Object.fromEntries(Object.entries(typ).map(([u, t]) => [u, { count: t[type]?.count || 0, sales: t[type]?.sales || 0, barber_due: t[type]?.commission || 0, shop_share: t[type]?.shop || 0 }])) : allInv;
+    if (userFilter) for (const k of Object.keys(inv)) if (k !== userFilter) delete inv[k];
+    const rows = staff.filter((s) => !userFilter || s.id === userFilter).map((s) => ({
+      user: s, invoices: inv[s.id] || { count: 0, sales: 0, barber_due: 0, shop_share: 0 }, paid: pay[s.id]?.paid || 0, attendance: att[s.id].summary,
+      by_type: { service: typ[s.id]?.service || emptyType(), product: typ[s.id]?.product || emptyType() },
+    })).filter((r) => r.user.active || r.invoices.count || userFilter);
     return json({
-      from, to, rows, series,
-      totals: { sales: sumObj(inv, 'sales'), count: sumObj(inv, 'count'), barber: sumObj(inv, 'barber_due'), shop: sumObj(inv, 'shop_share'), paid: sumObj(pay, 'paid'),
+      from, to, rows, series, type, user_id: userFilter,
+      by_type: sumTypes(typ, userFilter ? [userFilter] : null),
+      totals: { sales: sumObj(inv, 'sales'), count: sumObj(inv, 'count'), barber: sumObj(inv, 'barber_due'), shop: sumObj(inv, 'shop_share'),
+        paid: userFilter ? (pay[userFilter]?.paid || 0) : sumObj(pay, 'paid'),
         late_count: rows.reduce((n, r) => n + r.attendance.late_count, 0), absent_days: rows.reduce((n, r) => n + r.attendance.absent_days, 0), worked_minutes: rows.reduce((n, r) => n + r.attendance.worked_minutes, 0) },
     });
   },
@@ -125,11 +139,12 @@ export const reportRoutes = {
       invoiceTotals(ctx, { userId: id, from: month.from, to: month.to }), duesFor(ctx, id),
       attendanceFor(ctx, [id], addDays(today, -1), today), rateFor(ctx.env.DB, id, today),
     ]);
+    const mt = sumTypes(await invoiceTypeTotals(ctx, { userId: id, from: month.from, to: month.to }));
     const z = { count: 0, sales: 0, barber_due: 0, shop_share: 0 };
     const open = await ctx.env.DB.prepare('SELECT * FROM attendance WHERE user_id = ? AND check_out_at IS NULL AND work_date >= ? ORDER BY work_date DESC LIMIT 1').bind(id, addDays(today, -1)).first();
     const rows = att[id].rows;
     const unread = (await ctx.env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL').bind(id).first()).n;
-    return json({ today, day: rows[1], yesterday: rows[0], open_attendance: open || null, rate, income: { day: d[id] || z, week: { ...week, ...(w[id] || z) }, month: { ...month, ...(m[id] || z) } }, dues: dues.total, unread });
+    return json({ today, day: rows[1], yesterday: rows[0], open_attendance: open || null, rate, income: { day: d[id] || z, week: { ...week, ...(w[id] || z) }, month: { ...month, ...(m[id] || z) }, month_by_type: mt }, dues: dues.total, unread });
   },
 
   // ---------- employee PDF reports ----------

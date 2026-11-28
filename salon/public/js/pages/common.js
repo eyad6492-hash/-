@@ -35,16 +35,29 @@ export const periodFromQuery = (q, def = 'month') => {
 };
 export const periodLabel = (p) => (p.type === 'all' ? 'كل الفترات' : p.from === p.to ? date(p.from) : `${dateShort(p.from)} – ${date(p.to)}`);
 
+export const typeBadge = (i) => (i.commission_mode === 'per_item' || i.invoice_type === 'product'
+  ? html`<span class="badge ${i.invoice_type === 'product' ? 'violet' : 'gold'}" style="height:20px;font-size:11px">${i.invoice_type === 'product' ? 'منتجات' : 'خدمات'}</span>` : '');
 export function invoiceRow(i, { showName = false } = {}) {
   return html`<a class="row" href="#/invoices/${i.id}">
     ${i.images?.[0] ? html`<img class="thumb" src="/api/files/${i.images[0]}" alt="" loading="lazy">` : html`<span class="thumb" style="display:grid;place-items:center">${icon('receipt')}</span>`}
-    <div class="main"><div class="t">${showName ? i.full_name + ' • ' : ''}فاتورة #<span class="num">${i.number}</span></div>
+    <div class="main"><div class="t">${showName ? i.full_name + ' • ' : ''}فاتورة #<span class="num">${i.number}</span> ${typeBadge(i)}</div>
       <div class="s"><span>${dateShort(i.work_date)} ${clock(i.created_at)}</span>${i.service_type ? html`<span>${i.service_type}</span>` : ''}${i.edit_request ? html`<span class="warn-t">طلب تعديل</span>` : ''}</div></div>
     <div class="end"><b>${money(i.amount)}</b><div style="margin-top:4px">${badge(i.status)}</div></div></a>`;
 }
 
-/** New invoice sheet (barber). Image is mandatory: camera or gallery, preview, upload, then save. */
-export function newInvoiceSheet(onDone) {
+/**
+ * New invoice (barber). With a services/products catalogue → itemised invoice (type cards, items, automatic
+ * prices & commission). Without any catalogue yet → the original amount-only form (unchanged behaviour).
+ */
+export async function newInvoiceSheet(onDone) {
+  let catalog = [];
+  try { catalog = (await get('/api/catalog')).items; } catch (e) { toast(e.message, 'err'); return; }
+  if (catalog.length) { const { itemisedInvoiceSheet } = await import('./invoice-new.js'); return itemisedInvoiceSheet(onDone, { catalog }); }
+  return legacyInvoiceSheet(onDone);
+}
+
+/** Original amount-only invoice sheet. Image is mandatory: camera or gallery, preview, upload, then save. */
+function legacyInvoiceSheet(onDone) {
   const pp = photoPicker({ label: 'صورة الفاتورة' });
   return formSheet({
     title: 'تسجيل فاتورة جديدة', submit: 'حفظ الفاتورة',
@@ -163,3 +176,18 @@ export function barChart(points, { height = 190 } = {}) {
 }
 
 export { round2 };
+
+/** Services vs products breakdown cards. t = {service:{count,sales,commission,shop,units}, product:{…}, all:{…}} */
+export function typeBreakdown(t) {
+  const pct = t.all.sales ? Math.round((t.service.sales / t.all.sales) * 100) : 0;
+  return html`<div class="grid g3">
+    <div class="kpi"><span class="ic">${icon('scissors', 'lg')}</span><div class="lbl">خدمات الحلاقة</div><div class="val">${money(t.service.sales)}</div>
+      <div class="sub"><span class="num">${t.service.count}</span> فاتورة • عمولات الحلاقين <b class="num">${n(t.service.commission)}</b> • صافي المحل <b class="num gold">${n(t.service.shop)}</b></div></div>
+    <div class="kpi"><span class="ic">${icon('box', 'lg')}</span><div class="lbl">مبيعات المنتجات</div><div class="val">${money(t.product.sales)}</div>
+      <div class="sub"><span class="num">${t.product.count}</span> فاتورة • <span class="num">${t.product.units}</span> قطعة • عمولات <b class="num">${n(t.product.commission)}</b> • صافي المحل <b class="num gold">${n(t.product.shop)}</b></div></div>
+    <div class="kpi hl"><span class="ic">${icon('coins', 'lg')}</span><div class="lbl">إجمالي مبيعات الصالون</div><div class="val">${money(t.all.sales)}</div>
+      <div class="sub">عمولات <b class="num">${n(t.all.commission)}</b> • صافي المحل <b class="num">${n(t.all.shop)}</b></div>
+      <div class="split-bar" style="margin-top:8px" title="خدمات ${pct}% / منتجات ${100 - pct}%"><span style="width:${pct}%"></span><span style="width:${100 - pct}%"></span></div>
+      <div class="sub" style="display:flex;justify-content:space-between"><span>خدمات ${pct}%</span><span>منتجات ${100 - pct}%</span></div></div>
+  </div>`;
+}

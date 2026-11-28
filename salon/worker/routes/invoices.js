@@ -2,7 +2,78 @@ import { HttpError, bad, forbidden, json, newId, notFound, nowISO, readJson, str
 import { audit, auditStmt, need, needAny, notifyStmts, managersWith, assertOpen } from '../lib/context.js';
 import { putFile, readFileBytes, claimFile, deleteFile, migrateD1ToR2, LIMITS } from '../lib/files.js';
 import { rateFor } from './employees.js';
-import { splitAmount, round2, INVOICE_STATUS, countedStatuses } from '../../public/js/shared.js';
+import { splitAmount, round2, INVOICE_STATUS, countedStatuses, priceLines, INVOICE_PAY_METHODS, INVOICE_TYPES } from '../../public/js/shared.js';
+import { commissionsFor, lowStockAlert } from './catalog.js';
+
+
+// ---------- itemised invoices (services / products) ----------
+const inList = (a) => a.map(() => '?').join(',');
+
+/** Parses [{item_id, qty}] → merged quantities. */
+function parseItems(raw) {
+  if (!Array.isArray(raw) || !raw.length) throw bad('اختر خدمة أو منتجاً واحداً على الأقل');
+  const q = new Map();
+  for (const r of raw.slice(0, 40)) {
+    const id = String(r?.item_id || ''), n = intOrNull(r?.qty ?? 1);
+    if (!id) continue;
+    if (n === null || n < 1 || n > 100) throw bad('الكمية غير صحيحة');
+    q.set(id, (q.get(id) || 0) + n);
+  }
+  if (!q.size) throw bad('اختر خدمة أو منتجاً واحداً على الأقل');
+  return q;
+}
+
+/**
+ * Prices the requested items for a barber. Lines already on the invoice keep their frozen price & commission
+ * (`frozen` map item_id → line); new lines use the current catalogue and the barber's commission.
+ */
+async function buildLines(ctx, userId, type, qtyMap, frozen = {}) {
+  const ids = [...qtyMap.keys()];
+  const { results: items } = await ctx.env.DB.prepare(`SELECT * FROM catalog_items WHERE id IN (${inList(ids)})`).bind(...ids).all();
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  const com = await commissionsFor(ctx.env.DB, userId, items);
+  const reqs = ids.map((id) => {
+    const it = byId[id], f = frozen[id];
+    if (!it) throw bad('عنصر غير موجود في القائمة');
+    if (it.kind !== type) throw bad(`«${it.name}» ليس من ${INVOICE_TYPES[type]}`);
+    if (f) return { item: { id, kind: it.kind, name: f.name, price: f.unit_price }, qty: qtyMap.get(id), commission: { type: f.commission_type, value: f.commission_value }, catalog: it };
+    if (!it.active) throw bad(`«${it.name}» غير متاح حالياً`);
+    return { item: it, qty: qtyMap.get(id), commission: com[id], catalog: it };
+  });
+  return { priced: priceLines(reqs), catalog: byId };
+}
+
+/**
+ * Applies stock changes for tracked products (negative = sold). Each update is guarded so stock can never go
+ * below zero; if any line fails, the ones already applied are reverted and an error is thrown.
+ */
+async function applyStock(ctx, changes, { invoiceId, reason }) {
+  const db = ctx.env.DB, done = [];
+  for (const c of changes.filter((x) => x.change && x.item.track_stock)) {
+    const r = await db.prepare('UPDATE catalog_items SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ? AND stock_qty + ? >= 0 RETURNING stock_qty, name, track_stock, low_stock_at')
+      .bind(c.change, nowISO(), c.item.id, c.change).first();
+    if (!r) {
+      for (const d of done) await db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?').bind(d.change, d.item.id).run();
+      const cur = await db.prepare('SELECT stock_qty FROM catalog_items WHERE id = ?').bind(c.item.id).first();
+      throw new HttpError(409, `الكمية المطلوبة من «${c.item.name}» غير متوفرة — المتوفر ${cur?.stock_qty ?? 0}`, 'out_of_stock');
+    }
+    done.push({ ...c, balance: r.stock_qty, row: { ...r, id: c.item.id } });
+  }
+  return {
+    stmts: done.map((d) => db.prepare('INSERT INTO stock_movements (id, item_id, change, balance_after, reason, invoice_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(newId('sm_'), d.item.id, d.change, d.balance, reason, invoiceId, ctx.user?.id ?? null, nowISO())),
+    after: done.map((d) => d.row),
+    revert: async () => { for (const d of done) await db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?').bind(d.change, d.item.id).run(); },
+  };
+}
+
+async function invoiceLines(ctx, invoiceId) {
+  return (await ctx.env.DB.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY created_at, name').bind(invoiceId).all()).results;
+}
+const lineStmt = (db, invoiceId, l, now) => db.prepare('INSERT INTO invoice_items (id, invoice_id, item_id, kind, name, unit_price, quantity, line_total, commission_type, commission_value, commission_amount, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(newId('il_'), invoiceId, l.item_id, l.kind, l.name, l.unit_price, l.quantity, l.line_total, l.commission_type, l.commission_value, l.commission_amount, now);
+const effRate = (amount, share) => (amount > 0 ? round2((share / amount) * 100) : 0);
+const summaryName = (lines) => lines.map((l) => (l.quantity > 1 ? `${l.name} ×${l.quantity}` : l.name)).join('، ').slice(0, 80);
 
 const canSeeAll = (ctx) => ctx.perms.has('invoices.view') || ctx.perms.has('invoices.review');
 
@@ -29,6 +100,7 @@ function listQuery(ctx, { userId }) {
   if (dateOrNull(q.get('to'))) { where.push('i.work_date <= ?'); args.push(q.get('to')); }
   if (q.get('status') && q.get('status') in INVOICE_STATUS) { where.push('i.status = ?'); args.push(q.get('status')); }
   if (q.get('pending') === '1') where.push("(i.status IN ('registered','under_review') OR i.edit_request IS NOT NULL)");
+  if (q.get('type') === 'service' || q.get('type') === 'product') { where.push('i.invoice_type = ?'); args.push(q.get('type')); }
   if (q.get('q')) { const n = Number(q.get('q')); if (Number.isFinite(n)) { where.push('(i.number = ? OR i.amount = ?)'); args.push(n, n); } }
   return { where: where.length ? 'WHERE ' + where.join(' AND ') : '', args };
 }
@@ -41,7 +113,59 @@ async function totalsFor(ctx, where, args) {
             COALESCE(SUM(CASE WHEN i.status IN (${st.map(() => '?').join(',')}) THEN i.shop_share END),0) AS shop_share
        FROM invoices i ${where}`,
   ).bind(...st, ...st, ...st, ...args).first();
-  return { count: t.count, sales: round2(t.sales), barber_share: round2(t.barber_share), shop_share: round2(t.shop_share) };
+  const byType = (await ctx.env.DB.prepare(
+    `SELECT i.invoice_type AS type, COUNT(*) AS count, COALESCE(SUM(i.amount),0) AS sales, COALESCE(SUM(i.barber_share),0) AS commission, COALESCE(SUM(i.shop_share),0) AS shop
+       FROM invoices i ${where ? where + ' AND' : 'WHERE'} i.status IN (${st.map(() => '?').join(',')}) GROUP BY i.invoice_type`,
+  ).bind(...args, ...st).all()).results;
+  const by_type = {};
+  for (const r of byType) by_type[r.type] = { count: r.count, sales: round2(r.sales), commission: round2(r.commission), shop: round2(r.shop) };
+  return { count: t.count, sales: round2(t.sales), barber_share: round2(t.barber_share), shop_share: round2(t.shop_share), by_type };
+}
+
+
+async function createItemised(ctx, b) {
+  const type = oneOf(b.invoice_type, ['service', 'product'], null);
+  if (!type) throw bad('اختر نوع الفاتورة: خدمات حلاقة أو مبيعات منتجات');
+  const payment = INVOICE_PAY_METHODS.includes(b.payment_method) ? b.payment_method : null;
+  if (!payment) throw bad('اختر طريقة الدفع');
+  const images = (Array.isArray(b.image_file_ids) ? b.image_file_ids : [b.image_file_id]).filter(Boolean).slice(0, 4);
+  if (!images.length) throw bad('صورة الفاتورة إلزامية — صوّر الفاتورة أو اخترها من جهازك');
+  const qtyMap = parseItems(b.items);
+  for (const fid of images) await claimFile(ctx, fid, { kind: 'invoice', ownerUserId: ctx.user.id });
+  const date = ctx.today;
+  await assertOpen(ctx, ctx.user.id, date, null);
+  const { priced, catalog } = await buildLines(ctx, ctx.user.id, type, qtyMap);
+  if (!(priced.amount > 0)) throw bad('إجمالي الفاتورة صفر');
+  const db = ctx.env.DB;
+  const id = newId('inv_'), now = nowISO();
+  const stock = await applyStock(ctx, priced.lines.map((l) => ({ item: catalog[l.item_id], change: -l.quantity })), { invoiceId: id, reason: 'sale' });
+  try {
+    const num = (await db.prepare("UPDATE counters SET value = value + 1 WHERE name = 'invoice' RETURNING value").first()).value;
+    const status = ctx.settings.invoice_initial_status === 'under_review' ? 'under_review' : 'registered';
+    const br = effRate(priced.amount, priced.barber_share);
+    const row = {
+      id, number: num, user_id: ctx.user.id, work_date: date, amount: priced.amount,
+      service_type: summaryName(priced.lines), service_count: priced.items_count, notes: str(b.notes, 500),
+      barber_rate: br, shop_rate: round2(100 - br), barber_share: priced.barber_share, shop_share: priced.shop_share,
+      status, created_at: now, updated_at: now,
+      invoice_type: type, commission_mode: 'per_item', payment_method: payment, items_count: priced.items_count,
+    };
+    const keys = Object.keys(row);
+    const reviewers = await managersWith(ctx, 'invoices.review');
+    await db.batch([
+      db.prepare(`INSERT INTO invoices (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...keys.map((k) => row[k])),
+      ...priced.lines.map((l) => lineStmt(db, id, l, now)),
+      ...images.flatMap((fid) => [
+        db.prepare('INSERT INTO invoice_images (id, invoice_id, file_id, created_at) VALUES (?,?,?,?)').bind(newId('ii_'), id, fid, now),
+        db.prepare('UPDATE files SET attached = 1 WHERE id = ? AND attached = 0').bind(fid),
+      ]),
+      ...stock.stmts,
+      ...(await lowStockAlert(ctx, stock.after)),
+      auditStmt(ctx, 'تسجيل فاتورة', { entity: 'invoice', entity_id: id, subject: ctx.user.id, after: { ...row, lines: priced.lines } }),
+      ...notifyStmts(ctx, reviewers, { type: 'invoice', title: `فاتورة ${INVOICE_TYPES[type]} #${num} — ${ctx.user.full_name}`, body: `${priced.amount} ${ctx.settings.currency_symbol} • ${row.service_type}`, link: `#/invoices/${id}` }),
+    ]);
+    return json({ invoice: { ...row, lines: priced.lines } });
+  } catch (e) { await stock.revert(); throw e; }
 }
 
 export const invoiceRoutes = {
@@ -118,6 +242,10 @@ export const invoiceRoutes = {
     if (!p?.works_shifts) throw forbidden('حسابك غير مفعل لتسجيل الفواتير');
     if (p.status === 'suspended' || p.status === 'left') throw forbidden('حسابك موقوف عن العمل');
     const b = await readJson(ctx.req);
+    if (b.invoice_type !== undefined || b.items !== undefined) return createItemised(ctx, b);
+    // legacy amount-only invoice (kept for compatibility: only while the catalogue has no active items)
+    const hasCatalog = (await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM catalog_items WHERE active = 1 AND kind = 'service'").first()).n;
+    if (hasCatalog) throw bad('اختر نوع الفاتورة والخدمات أو المنتجات من القائمة');
     const amount = round2(numOrNull(b.amount) ?? 0);
     if (!(amount > 0)) throw bad('أدخل مبلغ الفاتورة');
     if (amount > 100000) throw bad('المبلغ كبير بشكل غير منطقي — تأكد من القيمة');
@@ -137,6 +265,7 @@ export const invoiceRoutes = {
       id, number: num, user_id: ctx.user.id, work_date: date, amount,
       service_type: str(b.service_type, 80), service_count: intOrNull(b.service_count), notes: str(b.notes, 500),
       barber_rate: rate.barber_rate, shop_rate: rate.shop_rate, ...split, status, created_at: now, updated_at: now,
+      invoice_type: 'service', commission_mode: 'barber_rate', payment_method: INVOICE_PAY_METHODS.includes(b.payment_method) ? b.payment_method : null,
     };
     if (row.service_count !== null && (row.service_count < 1 || row.service_count > 50)) throw bad('عدد الخدمات غير منطقي');
     const keys = Object.keys(row);
@@ -169,6 +298,7 @@ export const invoiceRoutes = {
   'GET /api/invoices/:id': async (ctx) => {
     const inv = await getInvoice(ctx, ctx.params.id);
     await attachImages(ctx, [inv]);
+    inv.lines = await invoiceLines(ctx, inv.id);
     const { results } = await ctx.env.DB.prepare("SELECT action, user_name, created_at, reason, after_json FROM audit_logs WHERE entity = 'invoice' AND entity_id = ? ORDER BY created_at").bind(inv.id).all();
     return json({ invoice: inv, history: results, counted: countedStatuses(ctx.settings.invoice_count_mode).includes(inv.status) });
   },
@@ -184,14 +314,24 @@ export const invoiceRoutes = {
     const overridden = await assertOpen(ctx, inv.user_id, inv.work_date, b.reason);
     const db = ctx.env.DB, now = nowISO();
     const label = { approved: 'اعتماد', rejected: 'رفض', needs_edit: 'طلب تعديل', under_review: 'تحويل للمراجعة' }[status];
-    await db.batch([
+    // Products: a rejected sale goes back to stock; un-rejecting takes it out again (if still available).
+    let stock = { stmts: [], after: [], revert: async () => {} };
+    const toReject = status === 'rejected' && inv.status !== 'rejected', fromReject = inv.status === 'rejected' && status !== 'rejected';
+    if (inv.invoice_type === 'product' && (toReject || fromReject)) {
+      const lines = await invoiceLines(ctx, inv.id);
+      const ids = [...new Set(lines.map((l) => l.item_id).filter(Boolean))];
+      const cat = ids.length ? Object.fromEntries((await db.prepare(`SELECT * FROM catalog_items WHERE id IN (${inList(ids)})`).bind(...ids).all()).results.map((c) => [c.id, c])) : {};
+      stock = await applyStock(ctx, lines.filter((l) => cat[l.item_id]).map((l) => ({ item: cat[l.item_id], change: toReject ? l.quantity : -l.quantity })), { invoiceId: inv.id, reason: toReject ? 'return' : 'sale' });
+    }
+    try { await db.batch([
       db.prepare('UPDATE invoices SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ?, edit_request = CASE WHEN ? THEN NULL ELSE edit_request END, updated_at = ? WHERE id = ?')
         .bind(status, note, ctx.user.id, now, status === 'needs_edit' || status === 'approved' || status === 'rejected' ? 1 : 0, now, inv.id),
       auditStmt(ctx, `${label} فاتورة`, { entity: 'invoice', entity_id: inv.id, subject: inv.user_id, before: { status: inv.status, review_note: inv.review_note }, after: { status, review_note: note }, reason: overridden ? `بعد الإغلاق: ${b.reason}` : null }),
       ...notifyStmts(ctx, [inv.user_id], {
         type: 'invoice_review', title: `فاتورتك #${inv.number}: ${INVOICE_STATUS[status]}`, body: note || null, link: `#/invoices/${inv.id}`,
       }),
-    ]);
+      ...stock.stmts,
+    ]); } catch (e) { await stock.revert(); throw e; }
     return json({ ok: true });
   },
 
@@ -222,7 +362,29 @@ export const invoiceRoutes = {
     const b = await readJson(ctx.req);
     const overridden = await assertOpen(ctx, inv.user_id, inv.work_date, b.reason);
     const upd = {};
-    if ('amount' in b) {
+    let lineStmts = [], stock = { stmts: [], after: [], revert: async () => {} }, oldLines = null, newPriced = null;
+    if (inv.commission_mode === 'per_item') {
+      if ('amount' in b) throw bad('هذه فاتورة بنود — عدّل الخدمات/المنتجات وكمياتها بدلاً من المبلغ');
+      if ('payment_method' in b) { if (!INVOICE_PAY_METHODS.includes(b.payment_method)) throw bad('طريقة دفع غير صحيحة'); upd.payment_method = b.payment_method; }
+      if ('items' in b) {
+        oldLines = await invoiceLines(ctx, inv.id);
+        const frozen = Object.fromEntries(oldLines.filter((l) => l.item_id).map((l) => [l.item_id, l]));
+        const { priced, catalog } = await buildLines(ctx, inv.user_id, inv.invoice_type, parseItems(b.items), frozen);
+        if (!(priced.amount > 0)) throw bad('إجمالي الفاتورة صفر');
+        newPriced = priced;
+        const br = effRate(priced.amount, priced.barber_share);
+        Object.assign(upd, { amount: priced.amount, barber_share: priced.barber_share, shop_share: priced.shop_share, barber_rate: br, shop_rate: round2(100 - br), service_type: summaryName(priced.lines), service_count: priced.items_count, items_count: priced.items_count });
+        const now = nowISO();
+        lineStmts = [ctx.env.DB.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').bind(inv.id), ...priced.lines.map((l) => lineStmt(ctx.env.DB, inv.id, l, now))];
+        if (inv.invoice_type === 'product' && inv.status !== 'rejected') {
+          const oldQ = {}; for (const l of oldLines) if (l.item_id) oldQ[l.item_id] = (oldQ[l.item_id] || 0) + l.quantity;
+          const newQ = {}; for (const l of priced.lines) newQ[l.item_id] = (newQ[l.item_id] || 0) + l.quantity;
+          const ids = [...new Set([...Object.keys(oldQ), ...Object.keys(newQ)])];
+          const cat = { ...catalog, ...Object.fromEntries((await ctx.env.DB.prepare(`SELECT * FROM catalog_items WHERE id IN (${inList(ids)})`).bind(...ids).all()).results.map((c) => [c.id, c])) };
+          stock = await applyStock(ctx, ids.filter((id) => cat[id]).map((id) => ({ item: cat[id], change: (oldQ[id] || 0) - (newQ[id] || 0) })), { invoiceId: inv.id, reason: 'sale_edit' });
+        }
+      }
+    } else if ('amount' in b) {
       const amount = round2(numOrNull(b.amount) ?? 0);
       if (!(amount > 0) || amount > 100000) throw bad('مبلغ غير صحيح');
       Object.assign(upd, { amount }, splitAmount(amount, inv.barber_rate)); // rate stays frozen
@@ -236,16 +398,17 @@ export const invoiceRoutes = {
     upd.updated_at = nowISO();
     const db = ctx.env.DB;
     const reviewers = isOwner && !isReviewer ? await managersWith(ctx, 'invoices.review') : [];
-    await db.batch([
+    try { await db.batch([
       db.prepare(`UPDATE invoices SET ${Object.keys(upd).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...Object.values(upd), inv.id),
+      ...lineStmts, ...stock.stmts, ...(await lowStockAlert(ctx, stock.after)),
       ...newImages.flatMap((fid) => [
         db.prepare('INSERT INTO invoice_images (id, invoice_id, file_id, created_at) VALUES (?,?,?,?)').bind(newId('ii_'), inv.id, fid, nowISO()),
         db.prepare('UPDATE files SET attached = 1 WHERE id = ?').bind(fid),
       ]),
-      auditStmt(ctx, 'تعديل فاتورة', { entity: 'invoice', entity_id: inv.id, subject: inv.user_id, before: { amount: inv.amount, barber_share: inv.barber_share, shop_share: inv.shop_share, service_type: inv.service_type, notes: inv.notes, status: inv.status }, after: upd, reason: overridden ? `بعد الإغلاق: ${b.reason}` : (b.reason || null) }),
+      auditStmt(ctx, 'تعديل فاتورة', { entity: 'invoice', entity_id: inv.id, subject: inv.user_id, before: { amount: inv.amount, barber_share: inv.barber_share, shop_share: inv.shop_share, service_type: inv.service_type, notes: inv.notes, status: inv.status, payment_method: inv.payment_method, lines: oldLines || undefined }, after: { ...upd, lines: newPriced?.lines }, reason: overridden ? `بعد الإغلاق: ${b.reason}` : (b.reason || null) }),
       ...notifyStmts(ctx, reviewers, { type: 'invoice', title: `تم تعديل الفاتورة #${inv.number} — ${inv.full_name}`, body: 'بانتظار المراجعة', link: `#/invoices/${inv.id}` }),
       ...(isOwner ? [] : notifyStmts(ctx, [inv.user_id], { type: 'invoice', title: `عدّلت الإدارة فاتورتك #${inv.number}`, body: b.reason || null, link: `#/invoices/${inv.id}` })),
-    ]);
+    ]); } catch (e) { await stock.revert(); throw e; }
     return json({ ok: true });
   },
 };

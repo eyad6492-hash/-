@@ -9,13 +9,14 @@ import { invoiceRoutes } from './routes/invoices.js';
 import { paymentRoutes } from './routes/payments.js';
 import { reportRoutes } from './routes/reports.js';
 import { miscRoutes, runScheduled } from './routes/misc.js';
+import { catalogRoutes } from './routes/catalog.js';
 import { serveStatic } from './static.js';
 
 const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout']);
 const ALLOW_MUST_CHANGE = new Set(['GET /api/auth/me', 'POST /api/auth/password', 'GET /api/notifications/unread', 'GET /api/settings']);
 
 const table = [];
-for (const group of [authRoutes, employeeRoutes, attendanceRoutes, invoiceRoutes, paymentRoutes, reportRoutes, miscRoutes]) {
+for (const group of [authRoutes, employeeRoutes, attendanceRoutes, invoiceRoutes, paymentRoutes, reportRoutes, miscRoutes, catalogRoutes]) {
   for (const [key, handler] of Object.entries(group)) {
     const [method, path] = key.split(' ');
     const names = [];

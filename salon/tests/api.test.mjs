@@ -362,6 +362,110 @@ async function main() {
     assert.equal(l.shape, 'circle'); assert.equal(l.polygon_json, null);
   });
 
+  console.log('\nأنواع الفواتير والعمولات لكل خدمة ومنتج');
+  const C = {}; let svcInv, prodInv;
+  const upImg = async (cl) => ok(await cl('POST', '/api/files?kind=invoice', undefined, { bytes: jpeg() }), 'img').id;
+  const D6 = '2026-12-06';
+  await test('الحلاق لا يستطيع إدارة الخدمات والمنتجات', async () => {
+    assert.equal((await barberA('POST', '/api/catalog', { kind: 'service', name: 'x', price: 10, commission_type: 'percent', commission_value: 10 })).status, 403);
+  });
+  await test('الإدارة تضيف خدمات ومنتجات بعمولات مستقلة (نسبة / مبلغ ثابت)', async () => {
+    C.cut = ok(await admin('POST', '/api/catalog', { kind: 'service', name: 'قص الشعر', price: 50, commission_type: 'percent', commission_value: 40 }), 'cut').id;
+    C.beard = ok(await admin('POST', '/api/catalog', { kind: 'service', name: 'حلاقة اللحية', price: 30, commission_type: 'fixed', commission_value: 10 }), 'beard').id;
+    C.wax = ok(await admin('POST', '/api/catalog', { kind: 'product', name: 'واكس', price: 40, commission_type: 'percent', commission_value: 10, track_stock: true, stock_qty: 5, low_stock_at: 2 }), 'wax').id;
+    C.oil = ok(await admin('POST', '/api/catalog', { kind: 'product', name: 'زيت شعر', price: 60, commission_type: 'fixed', commission_value: 5 }), 'oil').id;
+  });
+  await test('رفض عمولة غير منطقية', async () => {
+    assert.equal((await admin('POST', '/api/catalog', { kind: 'service', name: 'x', price: 50, commission_type: 'percent', commission_value: 120 })).status, 400);
+    assert.equal((await admin('POST', '/api/catalog', { kind: 'product', name: 'x', price: 20, commission_type: 'fixed', commission_value: 25 })).status, 400);
+  });
+  await test('الحلاق يرى القائمة مع عمولته', async () => {
+    const d = ok(await barberA('GET', '/api/catalog?kind=service'), 'cat');
+    assert.equal(d.items.length, 2); assert.deepEqual(d.items.find((i) => i.id === C.cut).commission, { type: 'percent', value: 40, custom: false });
+    assert.ok(!('commission_value' in d.items[0]), 'no admin fields');
+  });
+  await test('بعد إضافة الخدمات: الفاتورة بالمبلغ اليدوي القديم مرفوضة', async () => {
+    NOW = T(D6, '15:00');
+    assert.equal((await barberA('POST', '/api/invoices', { amount: 100, image_file_id: await upImg(barberA) })).status, 400);
+  });
+  await test('فاتورة خدمات: قص 50 (40%) + لحية 30 (10 ثابت) = 80 وعمولة 30', async () => {
+    assert.equal((await barberA('POST', '/api/invoices', { invoice_type: 'service', items: [{ item_id: C.cut, qty: 1 }], image_file_id: await upImg(barberA) })).status, 400, 'payment method required');
+    const d = ok(await barberA('POST', '/api/invoices', { invoice_type: 'service', payment_method: 'نقداً', items: [{ item_id: C.cut, qty: 1 }, { item_id: C.beard, qty: 1 }], image_file_id: await upImg(barberA) }), 'svc');
+    svcInv = d.invoice.id;
+    assert.equal(d.invoice.amount, 80); assert.equal(d.invoice.barber_share, 30); assert.equal(d.invoice.shop_share, 50);
+    assert.equal(d.invoice.invoice_type, 'service'); assert.equal(d.invoice.commission_mode, 'per_item'); assert.equal(d.invoice.lines.length, 2);
+  });
+  await test('لا يمكن وضع منتج في فاتورة خدمات', async () => {
+    assert.equal((await barberA('POST', '/api/invoices', { invoice_type: 'service', payment_method: 'نقداً', items: [{ item_id: C.wax, qty: 1 }], image_file_id: await upImg(barberA) })).status, 400);
+  });
+  await test('فاتورة منتجات: واكس ×3 (10%) + زيت ×2 (5/قطعة) = 240 وعمولة 22 + خصم المخزون', async () => {
+    const d = ok(await barberA('POST', '/api/invoices', { invoice_type: 'product', payment_method: 'مدى / شبكة', items: [{ item_id: C.wax, qty: 3 }, { item_id: C.oil, qty: 2 }], image_file_id: await upImg(barberA) }), 'prod');
+    prodInv = d.invoice.id;
+    assert.equal(d.invoice.amount, 240); assert.equal(d.invoice.barber_share, 22); assert.equal(d.invoice.items_count, 5);
+    const w = ok(await admin('GET', `/api/catalog/${C.wax}`), 'wax'); assert.equal(w.item.stock_qty, 2);
+    assert.ok(w.movements.some((m) => m.reason === 'sale' && m.change === -3));
+    const n = ok(await admin('GET', '/api/notifications'), 'n'); assert.ok(n.items.some((x) => x.type === 'stock'));
+  });
+  await test('منع بيع كمية أكبر من المخزون', async () => {
+    const r = await barberA('POST', '/api/invoices', { invoice_type: 'product', payment_method: 'نقداً', items: [{ item_id: C.oil, qty: 1 }, { item_id: C.wax, qty: 3 }], image_file_id: await upImg(barberA) });
+    assert.equal(r.status, 409); assert.match(r.data.error, /المتوفر 2/);
+    assert.equal(ok(await admin('GET', `/api/catalog/${C.wax}`), 'w').item.stock_qty, 2);
+  });
+  await test('تغيير عمولة الخدمة لا يغيّر الفواتير السابقة', async () => {
+    ok(await admin('PUT', `/api/catalog/${C.cut}`, { commission_type: 'percent', commission_value: 50 }), 'chg');
+    const d = ok(await barberA('POST', '/api/invoices', { invoice_type: 'service', payment_method: 'نقداً', items: [{ item_id: C.cut, qty: 1 }], image_file_id: await upImg(barberA) }), 'new');
+    assert.equal(d.invoice.barber_share, 25);
+    const old = ok(await admin('GET', `/api/invoices/${svcInv}`), 'old');
+    assert.equal(old.invoice.barber_share, 30); assert.equal(old.invoice.lines.find((l) => l.item_id === C.cut).commission_amount, 20);
+  });
+  await test('عمولة خاصة لحلاق معيّن على خدمة', async () => {
+    ok(await admin('PUT', `/api/catalog/${C.cut}/overrides`, { user_id: aId, commission_type: 'fixed', commission_value: 15 }), 'ov');
+    const a = ok(await barberA('POST', '/api/invoices', { invoice_type: 'service', payment_method: 'نقداً', items: [{ item_id: C.cut, qty: 2 }], image_file_id: await upImg(barberA) }), 'a');
+    assert.equal(a.invoice.amount, 100); assert.equal(a.invoice.barber_share, 30);
+    const b = ok(await barberB('POST', '/api/invoices', { invoice_type: 'service', payment_method: 'نقداً', items: [{ item_id: C.cut, qty: 1 }], image_file_id: await upImg(barberB) }), 'b');
+    assert.equal(b.invoice.barber_share, 25);
+  });
+  await test('رفض فاتورة منتجات يعيد الكمية للمخزون، وإلغاء الرفض يخصمها', async () => {
+    ok(await admin('POST', `/api/invoices/${prodInv}/review`, { status: 'rejected', note: 'تجربة' }), 'rej');
+    assert.equal(ok(await admin('GET', `/api/catalog/${C.wax}`), 'w').item.stock_qty, 5);
+    ok(await admin('POST', `/api/invoices/${prodInv}/review`, { status: 'approved' }), 'ap');
+    assert.equal(ok(await admin('GET', `/api/catalog/${C.wax}`), 'w').item.stock_qty, 2);
+  });
+  await test('تعديل بنود الفاتورة: السعر والعمولة المجمّدة + تعديل المخزون', async () => {
+    ok(await admin('PUT', `/api/catalog/${C.wax}`, { price: 45, commission_value: 20 }), 'price up');
+    assert.equal((await admin('PUT', `/api/invoices/${prodInv}`, { amount: 10 })).status, 400);
+    ok(await admin('PUT', `/api/invoices/${prodInv}`, { items: [{ item_id: C.wax, qty: 1 }, { item_id: C.oil, qty: 2 }], reason: 'العميل أرجع قطعتين' }), 'edit');
+    const d = ok(await admin('GET', `/api/invoices/${prodInv}`), 'g');
+    assert.equal(d.invoice.amount, 40 + 120); assert.equal(d.invoice.barber_share, 4 + 10);
+    assert.equal(ok(await admin('GET', `/api/catalog/${C.wax}`), 'w').item.stock_qty, 4);
+  });
+  await test('التقارير: فصل الخدمات عن المنتجات + فلتر النوع والحلاق', async () => {
+    const r = ok(await admin('GET', `/api/reports/summary?from=${D6}&to=${D6}`), 'r');
+    assert.equal(r.by_type.service.sales, 80 + 50 + 100 + 50); assert.equal(r.by_type.service.count, 4);
+    assert.equal(r.by_type.service.commission, 30 + 25 + 30 + 25);
+    assert.equal(r.by_type.product.sales, 160); assert.equal(r.by_type.product.commission, 14); assert.equal(r.by_type.product.units, 3);
+    assert.equal(r.by_type.all.sales, 440);
+    const onlyP = ok(await admin('GET', `/api/reports/summary?from=${D6}&to=${D6}&type=product`), 'p');
+    assert.equal(onlyP.totals.sales, 160); assert.equal(onlyP.totals.count, 1);
+    const ra = ok(await admin('GET', `/api/reports/summary?from=${D6}&to=${D6}&user_id=${aId}`), 'a');
+    assert.equal(ra.rows.length, 1); assert.equal(ra.rows[0].by_type.service.commission, 85); assert.equal(ra.rows[0].by_type.product.commission, 14);
+    const li = ok(await admin('GET', `/api/invoices?from=${D6}&to=${D6}&type=product`), 'li');
+    assert.equal(li.items.length, 1); assert.equal(li.totals.by_type.product.sales, 160);
+  });
+  await test('لوحة التحكم وتقرير الموظف PDF يعرضان الأنواع', async () => {
+    NOW = T(D6, '23:00');
+    const d = ok(await admin('GET', '/api/dashboard'), 'd');
+    assert.equal(d.types.today.service.sales, 280); assert.equal(d.types.today.product.sales, 160);
+    const rep = ok(await admin('POST', '/api/employee-reports', { user_id: aId, period_type: 'custom', from: D6, to: D6 }), 'rep');
+    assert.equal(rep.snapshot.by_type.product.commission, 14); assert.ok(rep.snapshot.invoices.every((i) => i.invoice_type));
+  });
+  await test('المستحقات تشمل العمولات الجديدة والفواتير القديمة كما هي', async () => {
+    const d = ok(await admin('GET', `/api/dues/${aId}?from=${D6}&to=${D6}`), 'd');
+    assert.equal(d.dues.period.barber_due, 30 + 25 + 30 + 14);
+    const old = ok(await admin('GET', `/api/invoices/${invA1}`), 'old');
+    assert.equal(old.invoice.invoice_type, 'service'); assert.equal(old.invoice.commission_mode, 'barber_rate'); assert.equal(old.invoice.barber_share, 60);
+  });
+
   console.log('\nسجل العمليات والحساب');
   await test('سجل العمليات يوثّق قبل/بعد', async () => {
     const a = ok(await admin('GET', '/api/audit?entity=rate'), 'a'); assert.ok(a.items[0].before_json && a.items[0].after_json);

@@ -1,7 +1,7 @@
 import { html, icon, mount, money, n, clock, badge, avatar, dayLabel, dateShort } from '../ui.js';
 import { get } from '../api.js';
 import { setTitle, can, setUnread } from '../app.js';
-import { barChart } from './common.js';
+import { barChart, typeBreakdown } from './common.js';
 import { minutesLabel } from '../shared.js';
 
 const pct = (a, b) => (b ? Math.round(((a - b) / b) * 100) : null);
@@ -24,6 +24,10 @@ export async function render(view, { isCurrent }) {
       <div class="kpi"><span class="ic">${icon('building', 'lg')}</span><div class="lbl">حصة المحل اليوم</div><div class="val gold">${money(t.shop)}</div></div>
       <a class="kpi" href="#/dues"><span class="ic">${icon('wallet', 'lg')}</span><div class="lbl">المتبقي للحلاقين (إجمالي)</div><div class="val">${money(d.dues.remaining)}</div><div class="sub">مدفوع ${n(d.dues.paid)}</div></a>
     </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h3 class="section-title">أنواع الفواتير</h3>
+      <div class="chips"><button class="chip active" data-tt="today">اليوم</button><button class="chip" data-tt="month">هذا الشهر</button></div></div>
+    <div data-types>${typeBreakdown(d.types.today)}</div>
 
     <h3 class="section-title">الحضور اليوم</h3>
     <div class="grid g4">
@@ -56,5 +60,9 @@ export async function render(view, { isCurrent }) {
         <div class="card" style="margin-top:12px"><h3>الإيرادات – آخر 30 يوماً</h3>${barChart(d.series.map((s) => ({ label: s.date, short: s.date.slice(8), value: s.sales })))}</div>
       </div>
     </div>`);
+  view.querySelectorAll('[data-tt]').forEach((b) => b.addEventListener('click', () => {
+    view.querySelectorAll('[data-tt]').forEach((x) => x.classList.toggle('active', x === b));
+    view.querySelector('[data-types]').innerHTML = String(typeBreakdown(d.types[b.dataset.tt]));
+  }));
   view.querySelectorAll('tr[data-href]').forEach((tr) => tr.addEventListener('click', () => { location.hash = tr.dataset.href; }));
 }

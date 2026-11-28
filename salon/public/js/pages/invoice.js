@@ -1,8 +1,9 @@
 // Invoice detail — barber (own) or reviewer. Review actions, edit requests, corrections, audit trail.
-import { html, icon, mount, money, n, date, dateTime, badge, toast, formSheet, field, inp, ta, confirmBox } from '../ui.js';
+import { html, icon, mount, money, n, date, dateTime, badge, toast, formSheet, field, inp, ta, sel, confirmBox } from '../ui.js';
 import { get, post, put, upload } from '../api.js';
 import { state, can, setTitle, refresh } from '../app.js';
-import { withClosureReason } from './common.js';
+import { withClosureReason, typeBadge } from './common.js';
+import { INVOICE_TYPES, INVOICE_PAY_METHODS, commissionLabel, lineCommission, round2 } from '../shared.js';
 import { photoPicker } from '../media.js';
 
 export async function render(view, { params, isCurrent }) {
@@ -13,7 +14,7 @@ export async function render(view, { params, isCurrent }) {
   const reviewer = can('invoices.review');
   mount(view, html`
     <a class="back" href="${mine && !reviewer ? '#/me/invoices' : '#/invoices'}">${icon('arrowR', 'sm')} رجوع</a>
-    <div class="page-head"><div><h2>فاتورة #<span class="num">${i.number}</span></h2><p>${i.full_name} • ${dateTime(i.created_at)}</p></div><div class="actions">${badge(i.status)}</div></div>
+    <div class="page-head"><div><h2>فاتورة #<span class="num">${i.number}</span></h2><p>${i.full_name} • ${dateTime(i.created_at)}</p></div><div class="actions">${i.commission_mode === 'per_item' ? html`<span class="badge ${i.invoice_type === 'product' ? 'violet' : 'gold'}">${icon(i.invoice_type === 'product' ? 'box' : 'scissors', 'sm')} ${INVOICE_TYPES[i.invoice_type]}</span>` : ''}${badge(i.status)}</div></div>
     <div class="split">
       <div>
         <div class="card gold-edge">
@@ -22,14 +23,22 @@ export async function render(view, { params, isCurrent }) {
             <span class="badge ${counted ? 'green' : ''}">${counted ? 'محتسبة مالياً' : 'غير محتسبة'}</span></div>
           <div class="split-bar" style="margin:14px 0 8px"><span style="width:${i.barber_rate}%"></span><span style="width:${i.shop_rate}%"></span></div>
           <div class="grid g2">
-            <div><div class="muted" style="font-size:12.5px">حصة الحلاق (<span class="num">${n(i.barber_rate)}%</span>)</div><b class="gold" style="font-size:18px">${money(i.barber_share)}</b></div>
-            <div><div class="muted" style="font-size:12.5px">حصة المحل (<span class="num">${n(i.shop_rate)}%</span>)</div><b style="font-size:18px">${money(i.shop_share)}</b></div>
+            <div><div class="muted" style="font-size:12.5px">${i.commission_mode === 'per_item' ? 'عمولة الحلاق' : html`حصة الحلاق (<span class="num">${n(i.barber_rate)}%</span>)`}</div><b class="gold" style="font-size:18px">${money(i.barber_share)}</b></div>
+            <div><div class="muted" style="font-size:12.5px">${i.commission_mode === 'per_item' ? 'صافي المحل' : html`حصة المحل (<span class="num">${n(i.shop_rate)}%</span>)`}</div><b style="font-size:18px">${money(i.shop_share)}</b></div>
           </div>
+          ${i.lines?.length ? html`<div class="sep"></div>
+          <div class="tbl-wrap"><table class="tbl lines-tbl"><thead><tr><th>${i.invoice_type === 'product' ? 'المنتج' : 'الخدمة'}</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th>العمولة</th></tr></thead><tbody>
+            ${i.lines.map((l) => html`<tr><td>${l.name}</td><td class="num">${l.quantity}</td><td class="num">${n(l.unit_price)}</td><td class="num">${n(l.line_total)}</td><td><b class="gold num">${n(l.commission_amount)}</b> <small class="muted">(${commissionLabel(l.commission_type, l.commission_value)})</small></td></tr>`)}</tbody>
+            <tfoot><tr><td>الإجمالي</td><td class="num">${i.items_count}</td><td></td><td class="num">${n(i.amount)}</td><td class="num">${n(i.barber_share)}</td></tr></tfoot></table></div>
+          <small class="muted">الأسعار والعمولات مثبتة وقت إصدار الفاتورة ولا تتأثر بتغييرها لاحقاً.</small>` : ''}
           <div class="sep"></div>
           <dl class="kv">
-            <dt>التاريخ</dt><dd>${date(i.work_date)}</dd>
-            <dt>نوع الخدمة</dt><dd>${i.service_type || '—'}</dd>
-            <dt>عدد الخدمات</dt><dd class="num">${i.service_count ?? '—'}</dd>
+            <dt>رقم الفاتورة</dt><dd class="num">#${i.number}</dd><dt>الحلاق</dt><dd>${i.full_name}</dd>
+            <dt>نوع الفاتورة</dt><dd>${i.commission_mode === 'per_item' ? INVOICE_TYPES[i.invoice_type] : 'خدمات (فاتورة بالمبلغ — النظام السابق)'}</dd>
+            <dt>طريقة الدفع</dt><dd>${i.payment_method || '—'}</dd>
+            <dt>التاريخ والوقت</dt><dd>${dateTime(i.created_at)}</dd>
+            <dt>يوم العمل</dt><dd>${date(i.work_date)}</dd>
+            ${i.commission_mode === 'per_item' ? '' : html`<dt>نوع الخدمة</dt><dd>${i.service_type || '—'}</dd><dt>عدد الخدمات</dt><dd class="num">${i.service_count ?? '—'}</dd>`}
             <dt>ملاحظات</dt><dd style="white-space:pre-wrap">${i.notes || '—'}</dd>
             ${i.review_note ? html`<dt>ملاحظة المراجعة</dt><dd class="warn-t">${i.review_note}</dd>` : ''}
             ${i.reviewer_name ? html`<dt>راجعها</dt><dd>${i.reviewer_name} • ${dateTime(i.reviewed_at)}</dd>` : ''}
@@ -62,10 +71,10 @@ export async function render(view, { params, isCurrent }) {
     if (i.status !== 'needs_edit') btn('طلب تعديل', '', () => review('needs_edit', 'طلب تعديل من الحلاق', true), 'edit');
     if (i.status !== 'rejected') btn('رفض', 'danger', () => review('rejected', 'رفض الفاتورة', true), 'x');
     if (i.status === 'registered') btn('تحويل للمراجعة', 'ghost', () => review('under_review', 'تحويل للمراجعة', false), 'clock');
-    btn('تصحيح البيانات', 'ghost', () => correct(i, true), 'edit');
+    btn('تصحيح البيانات', 'ghost', () => (i.commission_mode === 'per_item' ? correctItems(i, true) : correct(i, true)), 'edit');
   }
   if (mine && !reviewer) {
-    if (i.status === 'needs_edit') btn('تعديل الفاتورة', 'primary', () => correct(i, false), 'edit');
+    if (i.status === 'needs_edit') btn('تعديل الفاتورة', 'primary', () => (i.commission_mode === 'per_item' ? correctItems(i, false) : correct(i, false)), 'edit');
     else btn('طلب تعديل', '', () => formSheet({
       title: 'طلب تعديل الفاتورة', submit: 'إرسال الطلب',
       body: html`<div class="hint">لا يمكن تعديل الفاتورة مباشرة بعد تسجيلها. اكتب التعديل المطلوب وسيصل للإدارة.</div>${field('التعديل المطلوب وسببه *', ta('text', '', 'مثال: المبلغ الصحيح 120 بدلاً من 100', 3))}`,
@@ -92,6 +101,43 @@ function correct(i, asReviewer) {
       if (pp.getBlob()) add.push((await upload('invoice', pp.getBlob(), asReviewer ? `&user_id=${i.user_id}` : '')).id);
       const body = { amount: d.amount, service_type: d.service_type, service_count: d.service_count, notes: d.notes, add_image_file_ids: add };
       const r = await withClosureReason((reason) => put(`/api/invoices/${i.id}`, { ...body, reason: reason || d.reason }));
+      if (r) { toast(asReviewer ? 'تم التصحيح' : 'تم التعديل وإرساله للمراجعة'); refresh(); }
+    },
+  });
+}
+
+/** Correct an itemised invoice: quantities / remove / add lines. Existing lines keep their frozen price & commission. */
+async function correctItems(i, asReviewer) {
+  const cat = (await get(`/api/catalog?kind=${i.invoice_type}`)).items; // preview only — the server prices new lines with the barber's own commission
+  const qty = new Map(i.lines.map((l) => [l.item_id, l.quantity]));
+  const frozen = Object.fromEntries(i.lines.map((l) => [l.item_id, l]));
+  const rows = [...i.lines.map((l) => ({ id: l.item_id, name: l.name, price: l.unit_price, ct: l.commission_type, cv: l.commission_value, frozen: true })),
+    ...cat.filter((c) => !frozen[c.id]).map((c) => ({ id: c.id, name: c.name, price: c.price, ct: c.commission?.type ?? c.commission_type, cv: c.commission?.value ?? c.commission_value, frozen: false }))];
+  return formSheet({
+    title: `تعديل بنود الفاتورة #${i.number}`, submit: 'حفظ التعديل',
+    body: html`<div class="list">${rows.map((r) => html`<div class="row pick" data-id="${r.id}"><div class="main"><div class="t">${r.name}</div>
+        <div class="s"><span class="num">${n(r.price)} ر.س</span><span class="gold">${commissionLabel(r.ct, r.cv)}</span>${r.frozen ? html`<span class="muted">مثبت من الفاتورة</span>` : ''}</div></div>
+        <div class="stepper"><button type="button" data-minus>−</button><b class="num" data-q>${qty.get(r.id) || 0}</b><button type="button" data-plus>+</button></div></div>`)}</div>
+      <div class="hint" data-tot style="margin-top:10px"></div>
+      ${field('طريقة الدفع', sel('payment_method', INVOICE_PAY_METHODS, i.payment_method || INVOICE_PAY_METHODS[0]))}
+      ${asReviewer ? field('سبب التعديل', ta('reason', '', 'يُحفظ في سجل العمليات', 2)) : ''}`,
+    onMount: (el) => {
+      const upd = () => {
+        let t = 0, c = 0;
+        for (const r of rows) { const q = qty.get(r.id) || 0; t += r.price * q; c += lineCommission(r.ct, r.cv, r.price, q); el.querySelector(`[data-id="${r.id}"] [data-q]`).textContent = q; el.querySelector(`[data-id="${r.id}"]`).classList.toggle('on', q > 0); }
+        el.querySelector('[data-tot]').innerHTML = `الإجمالي الجديد <b class="num">${n(round2(t))}</b> ر.س • العمولة <b class="gold num">${n(round2(c))}</b> ر.س`;
+      };
+      el.querySelectorAll('[data-id]').forEach((row) => {
+        const id = row.dataset.id;
+        row.querySelector('[data-plus]').addEventListener('click', () => { qty.set(id, Math.min(100, (qty.get(id) || 0) + 1)); upd(); });
+        row.querySelector('[data-minus]').addEventListener('click', () => { qty.set(id, Math.max(0, (qty.get(id) || 0) - 1)); upd(); });
+      });
+      upd();
+    },
+    onSubmit: async (d) => {
+      const items = [...qty].filter(([, q]) => q > 0).map(([item_id, q]) => ({ item_id, qty: q }));
+      if (!items.length) throw new Error('يجب أن تبقى خدمة أو منتج واحد على الأقل — لإلغاء الفاتورة استخدم «رفض»');
+      const r = await withClosureReason((reason) => put(`/api/invoices/${i.id}`, { items, payment_method: d.payment_method, reason: reason || d.reason }));
       if (r) { toast(asReviewer ? 'تم التصحيح' : 'تم التعديل وإرساله للمراجعة'); refresh(); }
     },
   });

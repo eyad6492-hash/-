@@ -344,3 +344,16 @@ input[type=date], input[type=time], input[type=datetime-local] { direction: ltr;
 .leaflet-bar a { background: #111 !important; color: var(--gold-2) !important; border-color: var(--line) !important; }
 @media (pointer: coarse) { .gf-handle { transform: scale(1.15); } }
 .form-grid > * { min-width: 0; } [data-shape].chips { flex-wrap: wrap; }
+
+/* ---------- Itemised invoice ---------- */
+.pick { gap: 10px; transition: border-color .15s, background .15s; }
+.pick.on { border-color: var(--line-2); background: radial-gradient(120% 140% at 100% 0%, rgba(184,140,70,.14), transparent 60%), var(--surface); }
+.pick.out { opacity: .5; }
+.stepper { display: flex; align-items: center; gap: 6px; flex: none; }
+.stepper button { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--gold-2); font-size: 22px; font-weight: 800; cursor: pointer; line-height: 1; }
+.stepper button:disabled { opacity: .35; cursor: not-allowed; }
+.stepper b { min-width: 22px; text-align: center; font-size: 17px; }
+.inv-sum { display: flex; gap: 16px; align-items: center; margin-inline-end: auto; }
+.inv-sum small { display: block; font-size: 11px; } .inv-sum b { font-size: 17px; }
+.sh-foot .inv-sum { flex: none; }
+.lines-tbl td, .lines-tbl th { white-space: normal; }

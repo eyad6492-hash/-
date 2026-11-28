@@ -114,3 +114,34 @@ export async function staffList(ctx, { includeInactive = false, onlyShifts = tru
   ).bind(includeInactive ? 1 : 0, onlyShifts ? 1 : 0).all();
   return results;
 }
+
+/**
+ * Counted invoice totals split by invoice type, per employee.
+ * → { userId: { service: {count, sales, commission, shop, units}, product: {...} } }
+ */
+export async function invoiceTypeTotals(ctx, { userId = null, from = null, to = null } = {}) {
+  const c = countedClause(ctx);
+  const where = [c.sql], args = [...c.args];
+  if (userId) { where.push('user_id = ?'); args.push(userId); }
+  if (from) { where.push('work_date >= ?'); args.push(from); }
+  if (to) { where.push('work_date <= ?'); args.push(to); }
+  const { results } = await ctx.env.DB.prepare(
+    `SELECT user_id, invoice_type, COUNT(*) AS count, COALESCE(SUM(amount),0) AS sales, COALESCE(SUM(barber_share),0) AS commission,
+            COALESCE(SUM(shop_share),0) AS shop, COALESCE(SUM(COALESCE(items_count, service_count, 1)),0) AS units
+       FROM invoices WHERE ${where.join(' AND ')} GROUP BY user_id, invoice_type`,
+  ).bind(...args).all();
+  const out = {};
+  for (const r of results) (out[r.user_id] ||= {})[r.invoice_type] = { count: r.count, sales: round2(r.sales), commission: round2(r.commission), shop: round2(r.shop), units: r.units };
+  return out;
+}
+export const emptyType = () => ({ count: 0, sales: 0, commission: 0, shop: 0, units: 0 });
+/** Sum per-user type totals into {service, product, all}. */
+export function sumTypes(byUser, userIds = null) {
+  const out = { service: emptyType(), product: emptyType() };
+  for (const [uid, t] of Object.entries(byUser)) {
+    if (userIds && !userIds.includes(uid)) continue;
+    for (const k of ['service', 'product']) if (t[k]) for (const f of Object.keys(out[k])) out[k][f] = round2(out[k][f] + t[k][f]);
+  }
+  out.all = Object.fromEntries(Object.keys(out.service).map((f) => [f, round2(out.service[f] + out.product[f])]));
+  return out;
+}
