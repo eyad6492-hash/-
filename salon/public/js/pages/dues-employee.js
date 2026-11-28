@@ -1,6 +1,6 @@
 // One employee's statement: dues, payments (with proofs), record / void payments.
 import { html, icon, mount, money, toast, formSheet, field, inp, ta, sel, confirmBox } from '../ui.js';
-import { get, post, upload, qs, lookups } from '../api.js';
+import { get, post, del, upload, qs, lookups } from '../api.js';
 import { setTitle, can, go, state } from '../app.js';
 import { periodChips, bindPeriod, periodFromQuery, downloadCsv, withClosureReason } from './common.js';
 import { duesBlock, paymentsList } from './my-dues.js';
@@ -28,12 +28,15 @@ export async function paymentForm(userId, onDone) {
       if (proof) b.proof_file_id = (await upload('payment_proof', proof, `&user_id=${b.user_id}`)).id;
       const send = (over) => withClosureReason((reason) => post('/api/payments', { ...b, allow_over: over, reason }));
       let r;
-      try { r = await send(false); } catch (e) {
-        if (e.code !== 'over_remaining') throw e;
-        if (!(await confirmBox(e.message, { ok: 'تسجيلها كدفعة مقدمة' }))) return false;
-        r = await send(true);
-      }
-      if (!r) return false;
+      const dropProof = () => { if (b.proof_file_id) { del(`/api/files/${b.proof_file_id}`).catch(() => {}); delete b.proof_file_id; } };
+      try {
+        try { r = await send(false); } catch (e) {
+          if (e.code !== 'over_remaining') throw e;
+          if (!(await confirmBox(e.message, { ok: 'تسجيلها كدفعة مقدمة' }))) { dropProof(); return false; }
+          r = await send(true);
+        }
+      } catch (e) { dropProof(); throw e; }
+      if (!r) { dropProof(); return false; }
       toast(`تم تسجيل الدفعة — المتبقي ${r.remaining_after.toLocaleString('en-US')} ر.س`); onDone?.(); return true;
     },
   });

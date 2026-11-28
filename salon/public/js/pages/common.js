@@ -1,6 +1,6 @@
 // Building blocks shared by several pages.
 import { html, raw, icon, money, n, date, dateShort, dateTime, clock, dayLabel, badge, toast, formSheet, field, inp, ta, sheet, empty, esc } from '../ui.js';
-import { get, post, upload, qs } from '../api.js';
+import { get, post, del, upload, qs } from '../api.js';
 import { photoPicker, gpsFix } from '../media.js';
 import { periodRange, minutesLabel, INVOICE_STATUS, round2 } from '../shared.js';
 import { state } from '../app.js';
@@ -68,7 +68,9 @@ export function newInvoiceSheet(onDone) {
       try {
         const f = await upload('invoice', blob);
         btn.textContent = 'جارٍ الحفظ…';
-        const r = await post('/api/invoices', { amount, service_type: d.service_type, service_count: d.service_count, notes: d.notes, image_file_id: f.id });
+        let r;
+        try { r = await post('/api/invoices', { amount, service_type: d.service_type, service_count: d.service_count, notes: d.notes, image_file_id: f.id }); }
+        catch (e) { if (e.code !== 'duplicate') del(`/api/files/${f.id}`).catch(() => {}); throw e; } // don't keep an unused photo
         toast(`تم حفظ الفاتورة #${r.invoice.number} — حصتك ${n(r.invoice.barber_share)} ر.س`);
         onDone?.(r.invoice);
       } finally { btn.textContent = 'حفظ الفاتورة'; }

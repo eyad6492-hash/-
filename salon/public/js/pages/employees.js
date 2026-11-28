@@ -1,5 +1,5 @@
 import { html, icon, mount, badge, avatar, n, empty, toast, formSheet, field, inp, sel, ta, checks } from '../ui.js';
-import { get, post, upload, invalidate } from '../api.js';
+import { get, post, del, upload, invalidate } from '../api.js';
 import { setTitle, can, state, go } from '../app.js';
 import { ROLES, PERMISSIONS, EMP_STATUS } from '../shared.js';
 import { compressImage } from '../media.js';
@@ -42,8 +42,10 @@ export function employeeForm(e = null, locations = []) {
       if (photoBlob) d.photo_file_id = (await upload('avatar', photoBlob)).id;
       if (d.role !== 'supervisor') delete d.permissions;
       if (!admin) { delete d.role; delete d.permissions; }
-      if (isNew) { const r = await post('/api/employees', d); invalidate('staff'); toast('تمت إضافة الموظف'); return r; }
-      await put_(`/api/employees/${e.id}`, d); invalidate('staff'); toast('تم الحفظ'); return true;
+      try {
+        if (isNew) { const r = await post('/api/employees', d); invalidate('staff'); toast('تمت إضافة الموظف'); return r; }
+        await put_(`/api/employees/${e.id}`, d); invalidate('staff'); toast('تم الحفظ'); return true;
+      } catch (err) { if (d.photo_file_id) del(`/api/files/${d.photo_file_id}`).catch(() => {}); throw err; }
     },
   });
 }

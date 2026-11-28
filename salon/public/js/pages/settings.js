@@ -43,7 +43,19 @@ export async function render(view, { isCurrent }) {
     <div class="card form-grid two">${field('مدة الجلسة (ساعات)', inp('session_hours', s.session_hours, { type: 'number', min: 1 }))}${field('مدة «تذكرني» (أيام)', inp('remember_days', s.remember_days, { type: 'number', min: 1 }))}</div>
     <button class="btn primary lg" style="margin-top:14px" type="submit">${icon('save')} حفظ الإعدادات</button>
     </form>
-    <div class="hint" style="margin-top:14px">تخزين الصور والملفات: <b>${d.storage === 'r2' ? 'Cloudflare R2 (خاص)' : 'قاعدة البيانات D1 (خاص)'}</b> — الملفات لا تُعرض إلا لأصحاب الصلاحية عبر الخادم.</div>`);
+    <div class="hint" style="margin-top:14px">تخزين الصور والملفات: <b>${d.storage === 'r2' ? 'Cloudflare R2 (خاص)' : 'قاعدة البيانات D1 (خاص)'}</b> — الملفات لا تُعرض إلا لأصحاب الصلاحية عبر الخادم.
+      <div data-storage style="margin-top:6px"></div></div>`);
+  get('/api/storage/status').then((st) => {
+    const box = view.querySelector('[data-storage]'); if (!box) return;
+    const sum = (k) => st.items.filter((x) => x.storage === k).reduce((a, x) => ({ n: a.n + x.n, b: a.b + x.bytes }), { n: 0, b: 0 });
+    const r2 = sum('r2'), d1 = sum('d1'), mb = (b) => (b / 1048576).toFixed(1);
+    box.innerHTML = `R2: <b class="num">${r2.n}</b> ملف (<span class="num">${mb(r2.b)}</span> MB)` + (d1.n ? ` • داخل قاعدة البيانات: <b class="num">${d1.n}</b> ملف (<span class="num">${mb(d1.b)}</span> MB)` : '');
+    if (d1.n && st.backend === 'r2') {
+      const btn = document.createElement('button'); btn.className = 'btn sm'; btn.style.marginTop = '8px'; btn.textContent = 'نقل الملفات القديمة إلى R2';
+      btn.onclick = async () => { btn.disabled = true; try { let r; do { r = await post('/api/storage/migrate', {}); btn.textContent = `تم نقل… المتبقي ${r.remaining}`; } while (r.moved && r.remaining); toast('اكتمل النقل إلى R2'); refresh(); } catch (e) { toast(e.message, 'err'); btn.disabled = false; } };
+      box.appendChild(document.createElement('br')); box.appendChild(btn);
+    }
+  }).catch(() => {});
 
   view.querySelector('#st').addEventListener('submit', async (e) => {
     e.preventDefault();

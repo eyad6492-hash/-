@@ -1,7 +1,7 @@
 import { HttpError, bad, forbidden, json, newId, notFound, nowISO, readJson, reqStr, str, dateOrNull, numOrNull, intOrNull, oneOf } from '../lib/util.js';
 import { hashPassword } from '../lib/crypto.js';
 import { audit, auditStmt, need, needAny, isAdmin, notifyStmts, requireUser } from '../lib/context.js';
-import { claimFile } from '../lib/files.js';
+import { claimFile, deleteFile } from '../lib/files.js';
 import { emailRe, validatePassword } from './auth.js';
 import { PERMISSIONS, EMP_STATUS, validRates, isTime, WEEKDAYS } from '../../public/js/shared.js';
 
@@ -164,6 +164,11 @@ export const employeeRoutes = {
     if (u.role && u.role !== before.role) stmts.push(db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(before.id));
     stmts.push(auditStmt(ctx, 'تعديل بيانات موظف', { entity: 'user', entity_id: before.id, subject: before.id, before: pick(before, [...Object.keys(u), ...Object.keys(p)]), after: { ...u, ...p } }));
     await db.batch(stmts);
+    // the replaced profile photo is not a financial record: remove it from storage
+    if ('photo_file_id' in p && before.photo_file_id && before.photo_file_id !== p.photo_file_id) {
+      const old = await db.prepare("SELECT * FROM files WHERE id = ? AND kind = 'avatar'").bind(before.photo_file_id).first();
+      if (old) await deleteFile(ctx, old).catch((e) => console.error('avatar cleanup', e.message));
+    }
     return json({ ok: true });
   },
 

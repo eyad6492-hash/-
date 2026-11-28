@@ -275,6 +275,47 @@ async function main() {
     assert.equal((await admin('POST', `/api/payments/${payId}/void`, { reason: 'خطأ' })).status, 423);
   });
 
+  console.log('\nتخزين الملفات R2');
+  await test('الملفات تُخزن في R2 بمسار منظم', async () => {
+    const st = ok(await admin('GET', '/api/storage/status'), 'st');
+    assert.equal(st.backend, 'r2');
+    assert.ok(st.items.every((x) => x.storage === 'r2'), JSON.stringify(st.items));
+    assert.ok(st.items.some((x) => x.kind === 'invoice' && x.n >= 3));
+  });
+  await test('الصورة تُسترجع من R2 بنفس البايتات', async () => {
+    const bytes = jpeg();
+    const f = ok(await barberA('POST', '/api/files?kind=invoice', undefined, { bytes }), 'up');
+    assert.equal(f.storage, 'r2'); assert.equal(f.url, `/api/files/${f.id}`);
+    const r = await barberA('GET', f.url); assert.equal(r.status, 200);
+    assert.deepEqual(new Uint8Array(r.data), bytes);
+    assert.equal((await anon('GET', f.url)).status, 401);
+    assert.equal((await barberB('GET', f.url)).status, 404); // another barber cannot see it
+  });
+  await test('حذف ملف غير مرتبط يحذفه من R2', async () => {
+    const f = ok(await barberA('POST', '/api/files?kind=invoice', undefined, { bytes: jpeg() }), 'up');
+    ok(await barberA('DELETE', `/api/files/${f.id}`), 'del');
+    assert.equal((await barberA('GET', `/api/files/${f.id}`)).status, 404);
+  });
+  await test('لا يمكن حذف صورة فاتورة مسجلة (سجل مالي)', async () => {
+    const inv = ok(await admin('GET', `/api/invoices/${invA1}`), 'i');
+    assert.equal((await admin('DELETE', `/api/files/${inv.invoice.images[0]}`)).status, 409);
+    assert.equal((await barberA('GET', `/api/files/${inv.invoice.images[0]}`)).status, 200);
+  });
+  await test('لا يمكن لمستخدم حذف ملف رفعه غيره', async () => {
+    const f = ok(await admin('POST', `/api/files?kind=payment_proof&user_id=${aId}`, undefined, { bytes: jpeg() }), 'up');
+    assert.equal((await barberA('DELETE', `/api/files/${f.id}`)).status, 404);
+    ok(await admin('DELETE', `/api/files/${f.id}`), 'admin del');
+  });
+  await test('صورة الموظف: الرفع ثم الاستبدال يحذف القديمة', async () => {
+    const p1 = ok(await admin('POST', '/api/files?kind=avatar', undefined, { bytes: jpeg() }), 'p1').id;
+    ok(await admin('PUT', `/api/employees/${aId}`, { photo_file_id: p1 }), 'set1');
+    assert.equal((await admin('GET', `/api/files/${p1}`)).status, 200);
+    const p2 = ok(await admin('POST', '/api/files?kind=avatar', undefined, { bytes: jpeg() }), 'p2').id;
+    ok(await admin('PUT', `/api/employees/${aId}`, { photo_file_id: p2 }), 'set2');
+    assert.equal((await admin('GET', `/api/files/${p1}`)).status, 404);
+    assert.equal((await admin('GET', `/api/files/${p2}`)).status, 200);
+  });
+
   console.log('\nسجل العمليات والحساب');
   await test('سجل العمليات يوثّق قبل/بعد', async () => {
     const a = ok(await admin('GET', '/api/audit?entity=rate'), 'a'); assert.ok(a.items[0].before_json && a.items[0].after_json);

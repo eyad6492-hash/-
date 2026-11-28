@@ -1,6 +1,6 @@
 import { HttpError, bad, forbidden, json, newId, notFound, nowISO, readJson, str, numOrNull, intOrNull, dateOrNull, oneOf } from '../lib/util.js';
-import { auditStmt, need, needAny, notifyStmts, managersWith, assertOpen } from '../lib/context.js';
-import { putFile, readFileBytes, claimFile, LIMITS } from '../lib/files.js';
+import { audit, auditStmt, need, needAny, notifyStmts, managersWith, assertOpen } from '../lib/context.js';
+import { putFile, readFileBytes, claimFile, deleteFile, migrateD1ToR2, LIMITS } from '../lib/files.js';
 import { rateFor } from './employees.js';
 import { splitAmount, round2, INVOICE_STATUS, countedStatuses } from '../../public/js/shared.js';
 
@@ -86,6 +86,30 @@ export const invoiceRoutes = {
         'content-disposition': `${dl ? 'attachment' : 'inline'}; filename="${dl ? String(dl).replace(/[^\w.\-]/g, '_') : f.id}"`,
       },
     });
+  },
+
+  // Delete an upload that was never attached to a record (cancelled form / failed save).
+  // Files linked to invoices, payments or reports are part of the financial record and are never deleted.
+  'DELETE /api/files/:id': async (ctx) => {
+    const f = await ctx.env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(ctx.params.id).first();
+    if (!f) throw notFound('الملف غير موجود');
+    if (f.created_by !== ctx.user.id && ctx.user.role !== 'admin') throw notFound('الملف غير موجود');
+    if (f.attached) throw new HttpError(409, 'الملف مرتبط بسجل (فاتورة/دفعة/تقرير) ولا يمكن حذفه', 'attached');
+    await deleteFile(ctx, f);
+    return json({ ok: true });
+  },
+
+  'GET /api/storage/status': async (ctx) => {
+    need(ctx, 'settings.manage');
+    const { results } = await ctx.env.DB.prepare('SELECT storage, kind, COUNT(*) AS n, COALESCE(SUM(size),0) AS bytes FROM files GROUP BY storage, kind').all();
+    return json({ backend: ctx.env.FILES ? 'r2' : 'd1', health: ctx.settings.storage_health || null, items: results });
+  },
+
+  'POST /api/storage/migrate': async (ctx) => {
+    need(ctx, 'settings.manage');
+    const r = await migrateD1ToR2(ctx, 20);
+    if (r.moved) await audit(ctx, 'نقل ملفات إلى R2', { entity: 'settings', after: r });
+    return json(r);
   },
 
   // ---------- barber: register an invoice (image mandatory) ----------

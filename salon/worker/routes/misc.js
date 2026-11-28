@@ -2,6 +2,7 @@ import { HttpError, bad, forbidden, json, newId, notFound, nowISO, readJson, req
 import { auditStmt, need, needAny, notifyStmts, managersWith, SETTINGS_DEFAULTS, createContext } from '../lib/context.js';
 import { attendanceFor, invoiceTotals, paymentTotals, duesFor, staffList, countedClause } from '../lib/data.js';
 import { round2, diffDays, minutesLabel, eachDay } from '../../public/js/shared.js';
+import { cleanupOrphans, storageHealth } from '../lib/files.js';
 
 // ======================= Leaves =======================
 const leaveRoutes = {
@@ -299,5 +300,7 @@ export async function runScheduled(env, nowMs = Date.now()) {
   }
   await env.DB.prepare('DELETE FROM notification_keys WHERE created_at < ?').bind(new Date(nowMs - 10 * 864e5).toISOString()).run();
   await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(nowISO()).run();
+  await cleanupOrphans(ctx, 24).catch((e) => console.error('orphan cleanup', e.message));
+  await storageHealth(env).catch((e) => console.error('storage health', e.message));
   return sent;
 }
