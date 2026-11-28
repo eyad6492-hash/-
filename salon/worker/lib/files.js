@@ -124,20 +124,30 @@ export async function cleanupOrphans(ctx, olderThanHours = 24) {
   return results.length;
 }
 
-/** Round-trip check of the R2 binding (write → read → delete). Result is kept in salon_settings.storage_health. */
+/**
+ * Live self-test of the real file code path against R2: putFile → readFileBytes → deleteFile.
+ * Verifies the object exists in the bucket, that NO bytes were stored in D1, and that delete removes it.
+ * Result is kept in salon_settings.storage_health.
+ */
 export async function storageHealth(env) {
   const at = new Date().toISOString();
+  const ctx = { env, user: null };
+  const steps = {};
   let res;
-  if (!env.FILES) res = { ok: false, backend: 'd1', at, error: 'R2 binding FILES not configured' };
-  else {
-    try {
-      const key = '_healthcheck/worker.txt', body = 'ok ' + at;
-      await env.FILES.put(key, body);
-      const got = await (await env.FILES.get(key))?.text();
-      await env.FILES.delete(key);
-      res = { ok: got === body, backend: 'r2', at };
-    } catch (e) { res = { ok: false, backend: 'r2', at, error: String(e.message || e).slice(0, 200) }; }
-  }
+  try {
+    if (!env.FILES) throw new Error('R2 binding FILES not configured');
+    const img = new Uint8Array(1024); img.set([0xff, 0xd8, 0xff, 0xe0]); crypto.getRandomValues(img.subarray(16));
+    const f = await putFile(ctx, { kind: 'avatar', ownerUserId: null, bytes: img, visible: 0 });
+    const meta = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(f.id).first();
+    steps.upload_to_r2 = meta.storage === 'r2' && !!(await env.FILES.head(meta.storage_key));
+    steps.no_copy_in_db = (await env.DB.prepare('SELECT COUNT(*) AS n FROM file_chunks WHERE file_id = ?').bind(f.id).first()).n === 0;
+    const back = await readFileBytes(ctx, meta);
+    steps.view_same_bytes = back.length === img.length && back.every((b, i) => b === img[i]);
+    await deleteFile(ctx, meta);
+    steps.delete_from_r2 = !(await env.FILES.head(meta.storage_key)) && !(await env.DB.prepare('SELECT 1 FROM files WHERE id = ?').bind(f.id).first());
+    steps.key = meta.storage_key;
+    res = { ok: steps.upload_to_r2 && steps.no_copy_in_db && steps.view_same_bytes && steps.delete_from_r2, backend: 'r2', at, steps };
+  } catch (e) { res = { ok: false, backend: env.FILES ? 'r2' : 'd1', at, steps, error: String(e.message || e).slice(0, 200) }; }
   await env.DB.prepare("INSERT INTO salon_settings (key, value, updated_at) VALUES ('storage_health', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(JSON.stringify(res), at).run();
   return res;
 }

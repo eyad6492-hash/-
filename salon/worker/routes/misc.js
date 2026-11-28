@@ -276,6 +276,9 @@ export const miscRoutes = { ...leaveRoutes, ...notificationRoutes, ...auditRoute
 export async function runScheduled(env, nowMs = Date.now()) {
   const ctx = await createContext(new Request('https://cron.local/'), env, nowMs);
   ctx.user = null;
+  // housekeeping runs even when no employee works shifts yet
+  await storageHealth(env).catch((e) => console.error('storage health', e.message));
+  await cleanupOrphans(ctx, 24).catch((e) => console.error('orphan cleanup', e.message));
   const staff = await staffList(ctx);
   if (!staff.length) return 0;
   const att = await attendanceFor(ctx, staff.map((s) => s.id), ctx.today, ctx.today);
@@ -300,7 +303,5 @@ export async function runScheduled(env, nowMs = Date.now()) {
   }
   await env.DB.prepare('DELETE FROM notification_keys WHERE created_at < ?').bind(new Date(nowMs - 10 * 864e5).toISOString()).run();
   await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(nowISO()).run();
-  await cleanupOrphans(ctx, 24).catch((e) => console.error('orphan cleanup', e.message));
-  await storageHealth(env).catch((e) => console.error('storage health', e.message));
   return sent;
 }

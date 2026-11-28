@@ -306,6 +306,12 @@ async function main() {
     assert.equal((await barberA('DELETE', `/api/files/${f.id}`)).status, 404);
     ok(await admin('DELETE', `/api/files/${f.id}`), 'admin del');
   });
+  await test('الفحص التلقائي: رفع → استعراض → حذف عبر R2 بدون نسخة في القاعدة', async () => {
+    await fetch(BASE + '/api/test/cron', { method: 'POST', headers: { 'x-requested-with': 'mvs', 'x-test-now': String(NOW) } });
+    const st = ok(await admin('GET', '/api/storage/status'), 'st');
+    assert.ok(st.health?.ok, JSON.stringify(st.health));
+    assert.ok(st.health.steps.upload_to_r2 && st.health.steps.no_copy_in_db && st.health.steps.view_same_bytes && st.health.steps.delete_from_r2);
+  });
   await test('صورة الموظف: الرفع ثم الاستبدال يحذف القديمة', async () => {
     const p1 = ok(await admin('POST', '/api/files?kind=avatar', undefined, { bytes: jpeg() }), 'p1').id;
     ok(await admin('PUT', `/api/employees/${aId}`, { photo_file_id: p1 }), 'set1');
