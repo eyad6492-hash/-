@@ -3,7 +3,9 @@ import { html, icon, mount, toast, formSheet, field, inp, sel, badge } from '../
 import { get, put, post } from '../api.js';
 import { setTitle, refresh } from '../app.js';
 import { gpsFix } from '../media.js';
-import { mapEmbed, mapsLink } from './common.js';
+import { mapsLink } from './common.js';
+import { editorMarkup, mountEditor, previewMap } from '../geofence.js';
+import { polygonArea, polygonError } from '../shared.js';
 
 export async function render(view, { isCurrent }) {
   setTitle('الإعدادات');
@@ -14,9 +16,9 @@ export async function render(view, { isCurrent }) {
     <div class="page-head"><div><h2>الإعدادات</h2><p>الصالون، الحسابات المالية، الحضور والموقع</p></div></div>
     <h3 class="section-title">موقع الصالون ونطاق الحضور</h3>
     ${d.locations.length ? d.locations.map((l) => html`<div class="card gold-edge"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
-      <div><b style="font-size:16px">${l.name}</b> ${l.active ? badge('present', 'فعّال') : badge('off', 'معطل')}<div class="muted num" style="font-size:13px">${l.lat.toFixed(6)}, ${l.lng.toFixed(6)} • نطاق ${l.radius_m}م</div></div>
+      <div><b style="font-size:16px">${l.name}</b> ${l.active ? badge('present', 'فعّال') : badge('off', 'معطل')}<div class="muted" style="font-size:13px">${l.shape === 'polygon' ? html`${icon('layers', 'sm')} نطاق مرسوم على الخريطة • مساحة <span class="num">${Math.round(polygonArea(JSON.parse(l.polygon_json))).toLocaleString('en-US')}</span> م²` : html`دائرة: <span class="num">${l.lat.toFixed(6)}, ${l.lng.toFixed(6)}</span> • نصف قطر <span class="num">${l.radius_m}</span>م`}</div></div>
       <div style="display:flex;gap:6px">${mapsLink(l.lat, l.lng)}<button class="btn sm" data-loc="${l.id}">${icon('edit', 'sm')} تعديل</button></div></div>
-      <div style="margin-top:10px">${mapEmbed(l.lat, l.lng)}</div></div>`) : html`<div class="err-box">لم يُحدد موقع الصالون بعد — لن يتمكن الموظفون من تسجيل الحضور حتى تضيفه.</div>`}
+      <div class="gf-preview" style="margin-top:10px" data-preview="${l.id}" dir="ltr"></div></div>`) : html`<div class="err-box">لم يُحدد موقع الصالون بعد — لن يتمكن الموظفون من تسجيل الحضور حتى تضيفه.</div>`}
     <button class="btn ${d.locations.length ? '' : 'primary'}" style="margin-top:10px" data-new-loc>${icon('mapPin', 'sm')} إضافة موقع/فرع</button>
 
     <form id="st">
@@ -63,16 +65,37 @@ export async function render(view, { isCurrent }) {
     for (const [k, v] of f.entries()) b[k] = v;
     try { await put('/api/settings', b); toast('تم حفظ الإعدادات'); } catch (err) { toast(err.message, 'err'); }
   });
+  let editor = null;
   const locForm = (l) => formSheet({
-    title: l ? 'تعديل الموقع' : 'إضافة موقع الصالون', submit: 'حفظ',
+    title: l ? 'تعديل نطاق الصالون' : 'إضافة موقع الصالون', submit: 'حفظ النطاق', wide: true,
     body: html`${field('الاسم', inp('name', l?.name || 'الفرع الرئيسي', { req: true }))}
-      <div class="form-grid two">${field('خط العرض (Latitude)', inp('lat', l?.lat, { type: 'number', step: 'any', req: true, attrs: 'dir="ltr"' }))}${field('خط الطول (Longitude)', inp('lng', l?.lng, { type: 'number', step: 'any', req: true, attrs: 'dir="ltr"' }))}</div>
-      <button class="btn block" type="button" data-here>${icon('navigation', 'sm')} استخدم موقعي الحالي (وأنا داخل الصالون)</button>
-      ${field('أو الصق رابط Google Maps', inp('gm', '', { ph: 'https://maps.google.com/...@24.71,46.67', attrs: 'dir="ltr"' }))}
-      ${field('نطاق السماح بالمتر', inp('radius_m', l?.radius_m ?? 100, { type: 'number', min: 10, req: true }))}
-      ${l ? html`<label class="check"><input type="checkbox" name="active" ${l.active ? 'checked' : ''}> فعّال</label>` : ''}
-      <div class="hint">نطاق 50–100 متر مناسب لمعظم الصالونات. دقة GPS داخل المباني قد تكون 20–50 متراً.</div>`,
+      <div class="field"><span>طريقة تحديد النطاق</span><div class="chips" data-shape>
+        <button type="button" class="chip" data-v="polygon">${icon('layers', 'sm')} منطقة مرسومة على الخريطة (مستطيل)</button>
+        <button type="button" class="chip" data-v="circle">${icon('mapPin', 'sm')} دائرة حول نقطة</button></div></div>
+      <div data-poly>${editorMarkup()}
+        <div class="hint" style="margin-top:8px">يُسمح للحلاق بتسجيل الحضور والانصراف فقط إذا كان موقعه داخل هذه المنطقة. ارسمها لتغطي الصالون مع هامش بسيط (5–10 م) لأن دقة GPS داخل المباني قد تكون 10–30 م.</div></div>
+      <div data-circle>
+        <div class="form-grid two">${field('خط العرض (Latitude)', inp('lat', l?.lat, { type: 'number', step: 'any', attrs: 'dir="ltr"' }))}${field('خط الطول (Longitude)', inp('lng', l?.lng, { type: 'number', step: 'any', attrs: 'dir="ltr"' }))}</div>
+        <button class="btn block" type="button" data-here style="margin-top:8px">${icon('navigation', 'sm')} استخدم موقعي الحالي (وأنا داخل الصالون)</button>
+        ${field('أو الصق رابط Google Maps', inp('gm', '', { ph: 'https://maps.google.com/...@24.71,46.67', attrs: 'dir="ltr"' }))}
+        ${field('نطاق السماح بالمتر', inp('radius_m', l?.radius_m ?? 100, { type: 'number', min: 10 }))}
+        <div class="hint">نطاق 50–100 متر مناسب لمعظم الصالونات. دقة GPS داخل المباني قد تكون 20–50 متراً.</div></div>
+      ${l ? html`<label class="check"><input type="checkbox" name="active" ${l.active ? 'checked' : ''}> فعّال</label>` : ''}`,
     onMount: (el) => {
+      let shape = l ? (l.shape === 'polygon' ? 'polygon' : 'circle') : 'polygon';
+      const setShape = (v) => {
+        shape = v;
+        el.querySelectorAll('[data-shape] .chip').forEach((c) => c.classList.toggle('active', c.dataset.v === v));
+        el.querySelector('[data-poly]').classList.toggle('hidden', v !== 'polygon');
+        el.querySelector('[data-circle]').classList.toggle('hidden', v !== 'circle');
+        el.querySelectorAll('[data-circle] input').forEach((i) => { i.disabled = v !== 'circle'; });
+        el.dataset.shape = v;
+        if (v === 'polygon') setTimeout(() => editor?.refresh(), 50);
+      };
+      el.querySelectorAll('[data-shape] .chip').forEach((c) => c.addEventListener('click', () => setShape(c.dataset.v)));
+      setShape(shape);
+      const poly = l?.shape === 'polygon' ? JSON.parse(l.polygon_json) : null;
+      mountEditor(el, { polygon: poly, center: l ? [l.lat, l.lng] : null }).then((ed) => { editor = ed; }).catch((e) => toast(e.message, 'err'));
       el.querySelector('[data-here]').addEventListener('click', async (ev) => {
         ev.currentTarget.disabled = true;
         const f = await gpsFix(); ev.currentTarget.disabled = false;
@@ -85,8 +108,23 @@ export async function render(view, { isCurrent }) {
         if (m) { el.querySelector('[name=lat]').value = m[1]; el.querySelector('[name=lng]').value = m[2]; }
       });
     },
-    onSubmit: async (b) => { delete b.gm; if (l) await put(`/api/locations/${l.id}`, b); else await post('/api/locations', b); toast('تم حفظ الموقع'); refresh(); },
-  });
+    onSubmit: async (b, el) => {
+      delete b.gm;
+      if (el.dataset.shape === 'polygon') {
+        const poly = editor?.getPolygon();
+        if (!poly) throw new Error('ارسم نطاق الصالون على الخريطة أولاً');
+        const err = polygonError(poly); if (err) throw new Error(err);
+        Object.assign(b, { shape: 'polygon', polygon: poly });
+      } else {
+        if (!(b.lat !== '' && b.lng !== '' && b.radius_m)) throw new Error('أدخل الإحداثيات ونطاق السماح');
+        b.shape = 'circle';
+      }
+      if (l) await put(`/api/locations/${l.id}`, b); else await post('/api/locations', b);
+      toast('تم حفظ نطاق الصالون — يُطبق فوراً على حضور وانصراف جميع الحلاقين'); refresh();
+    },
+  }).finally(() => { editor?.destroy(); editor = null; });
+  // read-only maps of the saved zones
+  d.locations.forEach((l) => { const elp = view.querySelector(`[data-preview="${l.id}"]`); if (elp) previewMap(elp, l).catch(() => { elp.textContent = 'تعذر تحميل الخريطة'; }); });
   view.querySelector('[data-new-loc]').addEventListener('click', () => locForm(null));
   view.querySelectorAll('[data-loc]').forEach((b) => b.addEventListener('click', () => locForm(d.locations.find((l) => l.id === b.dataset.loc))));
 }

@@ -1,7 +1,7 @@
 import { HttpError, bad, json, newId, notFound, nowISO, readJson, str, dateOrNull } from '../lib/util.js';
 import { auditStmt, need, needAny, notifyStmts, managersWith, assertOpen } from '../lib/context.js';
 import { shiftContext, attendanceFor, staffList } from '../lib/data.js';
-import { haversine, addDays, minutesLabel, parseDate } from '../../public/js/shared.js';
+import { haversine, addDays, minutesLabel, parseDate, pointInPolygon, distanceToPolygon } from '../../public/js/shared.js';
 
 const toISO = (ms) => new Date(ms).toISOString();
 
@@ -19,9 +19,17 @@ async function checkPosition(ctx, b, profile) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return { ...base, ok: false, reason: 'إحداثيات غير صالحة' };
   const locs = await salonLocations(ctx, profile);
   if (!locs.length) return { ...base, ok: false, reason: 'لم تحدد الإدارة موقع الصالون بعد' };
+  // For each location: a drawn area (polygon) → inside test + distance to its edge; a circle → distance to the centre.
+  // `out` = metres outside the allowed zone (0 = allowed).
   let best = null;
-  for (const l of locs) { const d = haversine(lat, lng, l.lat, l.lng); if (!best || d < best.d) best = { d, l }; }
-  const radius = Number(profile?.radius_override_m) || best.l.radius_m;
+  for (const l of locs) {
+    let poly = null;
+    if (l.shape === 'polygon') { try { poly = JSON.parse(l.polygon_json); } catch { poly = null; } }
+    let out, d;
+    if (poly && poly.length >= 3) { d = haversine(lat, lng, l.lat, l.lng); out = pointInPolygon(lat, lng, poly) ? 0 : distanceToPolygon(lat, lng, poly); }
+    else { d = haversine(lat, lng, l.lat, l.lng); out = Math.max(0, d - (Number(profile?.radius_override_m) || l.radius_m)); }
+    if (!best || out < best.out || (out === best.out && d < best.d)) best = { d, out, l, poly };
+  }
   base.distance = Math.round(best.d); base.location = best.l;
   // ---- anti-spoofing indicators (server side) ----
   const maxAcc = Number(ctx.settings.max_gps_accuracy_m) || 150;
@@ -51,7 +59,11 @@ async function checkPosition(ctx, b, profile) {
     const dist = haversine(lat, lng, last.lat, last.lng);
     if (dt > 0 && dt < 3600 && dist / dt > 70) flags.push('انتقال غير منطقي بين تسجيلين');
   }
-  if (best.d > radius) return { ...base, ok: false, reason: `أنت خارج نطاق الصالون (${Math.round(best.d)} م، المسموح ${radius} م)` };
+  if (best.out > 0) {
+    return { ...base, ok: false, reason: best.poly
+      ? `أنت خارج النطاق المسموح المحدد على الخريطة (تبعد ~${Math.max(1, Math.round(best.out))} م عن حدود الصالون) — لا يمكن التسجيل إلا من داخل الصالون`
+      : `أنت خارج نطاق الصالون (${Math.round(best.d)} م، المسموح ${Number(profile?.radius_override_m) || best.l.radius_m} م)` };
+  }
   return { ...base, ok: true };
 }
 

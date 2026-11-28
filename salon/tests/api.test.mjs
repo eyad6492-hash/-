@@ -322,6 +322,46 @@ async function main() {
     assert.equal((await admin('GET', `/api/files/${p2}`)).status, 200);
   });
 
+  console.log('\nالنطاق المرسوم على الخريطة (مستطيل)');
+  const dLat = (m) => m / 111320, dLng = (m) => m / (111320 * Math.cos((SALON.lat * Math.PI) / 180));
+  const RECT = [[SALON.lat + dLat(25), SALON.lng - dLng(20)], [SALON.lat + dLat(25), SALON.lng + dLng(20)], [SALON.lat - dLat(25), SALON.lng + dLng(20)], [SALON.lat - dLat(25), SALON.lng - dLng(20)]];
+  let locId;
+  await test('رفض نطاق مرسوم أضلاعه متقاطعة', async () => {
+    locId = ok(await admin('GET', '/api/settings'), 's').locations[0].id;
+    const bow = [RECT[0], RECT[2], RECT[1], RECT[3]];
+    const r = await admin('PUT', `/api/locations/${locId}`, { shape: 'polygon', polygon: bow });
+    assert.equal(r.status, 400); assert.match(r.data.error, /متقاطعة/);
+  });
+  await test('حفظ نطاق مستطيل ويبقى محفوظاً', async () => {
+    ok(await admin('PUT', `/api/locations/${locId}`, { shape: 'polygon', polygon: RECT }), 'save');
+    const l = ok(await admin('GET', '/api/settings'), 's').locations.find((x) => x.id === locId);
+    assert.equal(l.shape, 'polygon'); assert.equal(JSON.parse(l.polygon_json).length, 4);
+    assert.ok(Math.abs(l.lat - SALON.lat) < 1e-6 && Math.abs(l.lng - SALON.lng) < 1e-6, 'centre derived');
+    ok(await admin('PUT', `/api/locations/${locId}`, { active: true }), 'toggle keeps polygon');
+    assert.equal(ok(await admin('GET', '/api/settings'), 's').locations.find((x) => x.id === locId).shape, 'polygon');
+  });
+  await test('حضور من خارج المستطيل يُرفض (حتى لو داخل الدائرة القديمة 100م)', async () => {
+    NOW = T('2026-12-05', '14:05');
+    const r = await barberA('POST', '/api/attendance/check-in', near(60));
+    assert.equal(r.status, 422); assert.match(r.data.error, /خارج النطاق المسموح المحدد على الخريطة/);
+    const at = ok(await admin('GET', '/api/attendance/attempts'), 'att');
+    assert.ok(at.items.some((x) => x.user_id === aId && /الخريطة/.test(x.reason)));
+  });
+  await test('حضور من داخل المستطيل يُقبل', async () => {
+    const d = ok(await barberA('POST', '/api/attendance/check-in', fix(5)), 'in');
+    assert.equal(d.attendance.work_date, '2026-12-05');
+  });
+  await test('انصراف من خارج المستطيل يُرفض ومن داخله يُقبل', async () => {
+    NOW = T('2026-12-05', '22:00');
+    assert.equal((await barberA('POST', '/api/attendance/check-out', near(-80))).status, 422);
+    ok(await barberA('POST', '/api/attendance/check-out', fix(-10)), 'out');
+  });
+  await test('العودة لنظام الدائرة ما زالت تعمل', async () => {
+    ok(await admin('PUT', `/api/locations/${locId}`, { shape: 'circle', lat: SALON.lat, lng: SALON.lng, radius_m: 100 }), 'circle');
+    const l = ok(await admin('GET', '/api/settings'), 's').locations.find((x) => x.id === locId);
+    assert.equal(l.shape, 'circle'); assert.equal(l.polygon_json, null);
+  });
+
   console.log('\nسجل العمليات والحساب');
   await test('سجل العمليات يوثّق قبل/بعد', async () => {
     const a = ok(await admin('GET', '/api/audit?entity=rate'), 'a'); assert.ok(a.items[0].before_json && a.items[0].after_json);

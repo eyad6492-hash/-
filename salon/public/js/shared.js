@@ -193,3 +193,64 @@ export const minutesLabel = (m) => {
   const h = Math.floor(m / 60), r = m % 60;
   return h ? `${h}س${r ? ` ${r}د` : ''}` : `${r}د`;
 };
+
+// ---------------- Drawn geofence (rectangle / polygon) ----------------
+// Points are [lat, lng]. Areas are small (a building), so a local flat projection in metres is accurate.
+const M_PER_DEG = 111320;
+function toXY(lat, lng, lat0) { return [lng * M_PER_DEG * Math.cos((lat0 * Math.PI) / 180), lat * M_PER_DEG]; }
+
+/** Ray-casting point-in-polygon test. */
+export function pointInPolygon(lat, lng, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [yi, xi] = poly[i], [yj, xj] = poly[j];
+    if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Distance in metres from a point to the polygon boundary (0 when inside). */
+export function distanceToPolygon(lat, lng, poly) {
+  if (pointInPolygon(lat, lng, poly)) return 0;
+  const [px, py] = toXY(lat, lng, lat);
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = toXY(poly[j][0], poly[j][1], lat), [bx, by] = toXY(poly[i][0], poly[i][1], lat);
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+    best = Math.min(best, Math.hypot(px - (ax + t * dx), py - (ay + t * dy)));
+  }
+  return best;
+}
+
+export function polygonCentroid(poly) {
+  const n = poly.length;
+  return [poly.reduce((s, p) => s + p[0], 0) / n, poly.reduce((s, p) => s + p[1], 0) / n];
+}
+
+function segCross(a, b, c, d) {
+  const o = (p, q, r) => Math.sign((q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1]));
+  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+}
+/** Validates a drawn area; returns an Arabic error message or null. */
+export function polygonError(poly) {
+  if (!Array.isArray(poly) || poly.length < 3 || poly.length > 12) return 'ارسم نطاقاً من 3 إلى 12 زاوية';
+  for (const p of poly) if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || Math.abs(p[0]) > 90 || Math.abs(p[1]) > 180) return 'إحداثيات النطاق غير صحيحة';
+  const n = poly.length;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (Math.abs(i - j) === 1 || (i === 0 && j === n - 1)) continue;
+    if (segCross(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n])) return 'أضلاع النطاق متقاطعة — عدّل الزوايا ليصبح شكلاً سليماً';
+  }
+  const [clat, clng] = polygonCentroid(poly);
+  const far = Math.max(...poly.map((p) => haversine(clat, clng, p[0], p[1])));
+  if (far > 2500) return 'النطاق كبير جداً (أكثر من 5 كم) — صغّره حول الصالون';
+  if (polygonArea(poly) < 20) return 'النطاق صغير جداً — وسّعه قليلاً (أقل من 20 م²)';
+  return null;
+}
+/** Area in m² (shoelace on the local projection). */
+export function polygonArea(poly) {
+  const lat0 = polygonCentroid(poly)[0];
+  const xy = poly.map((p) => toXY(p[0], p[1], lat0));
+  let a = 0; for (let i = 0, j = xy.length - 1; i < xy.length; j = i++) a += (xy[j][0] + xy[i][0]) * (xy[j][1] - xy[i][1]);
+  return Math.abs(a / 2);
+}

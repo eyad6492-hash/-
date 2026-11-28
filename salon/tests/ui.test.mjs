@@ -34,7 +34,7 @@ async function step(name, fn) {
 }
 function watch(page, label) {
   page.on('pageerror', (e) => errors.push(`[${label}] pageerror: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|401|403|404|422|409|423/.test(m.text())) errors.push(`[${label}] console: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === "error" && !/favicon|401|403|404|422|409|423|ERR_TUNNEL_CONNECTION_FAILED/.test(m.text())) errors.push(`[${label}] console: ${m.text()}`); });
 }
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 const toastText = async (page, re = /./) => {
@@ -152,6 +152,36 @@ async function main() {
     await a.goto(BASE + '/#/audit'); await a.waitForSelector('.list .row'); await shot(a, '25-audit');
     await a.goto(BASE + '/#/settings'); await a.waitForSelector('#st'); await shot(a, '26-settings');
   });
+  await step('رسم نطاق مستطيل على الخريطة وتعديله وحفظه', async () => {
+    await a.goto(BASE + '/#/settings'); await a.waitForSelector('[data-loc]'); await a.click('[data-loc]');
+    await a.waitForSelector('.sheet [data-shape] [data-v="polygon"]');
+    await a.click('.sheet [data-shape] [data-v="polygon"]'); // the existing location is a circle → switch to a drawn area
+    await a.waitForSelector('.sheet .gf-map.leaflet-container'); await a.waitForTimeout(300);
+    // draw mode: two opposite corners
+    const mb = await a.locator('.sheet .gf-map').boundingBox();
+    await a.click('.sheet [data-draw]');
+    await a.mouse.click(mb.x + mb.width * 0.35, mb.y + mb.height * 0.35);
+    await a.mouse.move(mb.x + mb.width * 0.6, mb.y + mb.height * 0.6);
+    await a.mouse.click(mb.x + mb.width * 0.65, mb.y + mb.height * 0.65);
+    await a.waitForSelector('.sheet .gf-handle >> nth=3');
+    // drag one corner outward, then move the whole rectangle, then enlarge it
+    const h = await a.locator('.sheet .gf-handle').nth(2).boundingBox();
+    await a.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await a.mouse.down(); await a.mouse.move(h.x + 40, h.y + 30, { steps: 8 }); await a.mouse.up();
+    const m = await a.locator('.sheet .gf-move').boundingBox();
+    await a.mouse.move(m.x + m.width / 2, m.y + m.height / 2); await a.mouse.down(); await a.mouse.move(m.x + m.width / 2 - 30, m.y + m.height / 2 - 20, { steps: 8 }); await a.mouse.up();
+    await a.click('.sheet [data-grow]');
+    const info = await a.textContent('.sheet [data-info]'); if (!/المساحة/.test(info)) throw new Error(info);
+    await shot(a, '32-geofence-editor');
+    await a.click('.sheet [data-submit]'); const t = await toastText(a, /نطاق|أضلاع|ارسم|كبير|صغير/); if (!/تم حفظ نطاق الصالون/.test(t)) throw new Error(t);
+  });
+  await step('النطاق يبقى محفوظاً بعد تحديث الصفحة ويُعرض للإدارة', async () => {
+    await a.reload(); await a.waitForSelector('.gf-preview.leaflet-container path.leaflet-interactive');
+    const st = await a.evaluate(() => fetch('/api/settings').then((r) => r.json()));
+    const l = st.locations[0]; if (l.shape !== 'polygon' || JSON.parse(l.polygon_json).length !== 4) throw new Error(JSON.stringify(l));
+    await shot(a, '33-geofence-saved');
+    await a.click('[data-loc]'); await a.waitForSelector('.sheet .gf-handle >> nth=3'); // reopens for editing with the saved corners
+    await a.keyboard.press('Escape');
+  });
   await step('الإشعارات للمدير', async () => { await a.goto(BASE + '/#/notifications'); await a.waitForSelector('.list .row'); await shot(a, '27-admin-notifications'); });
 
   // ================= Barber sees the report =================
@@ -174,6 +204,13 @@ async function main() {
     await ap.goto(BASE + '/'); await ap.fill('[name=email]', 'owner@salon.test'); await ap.fill('[name=password]', 'Owner12345'); await ap.click('#login button[type=submit]');
     await ap.waitForSelector('.kpi'); await ap.waitForTimeout(400); await shot(ap, '30-admin-dashboard-mobile');
     await ap.click('.bottom-nav a[href="#more"]'); await ap.waitForSelector('.sheet'); await shot(ap, '31-admin-menu-mobile');
+    await ap.keyboard.press('Escape');
+  });
+  await step('محرر النطاق على الجوال (لمس)', async () => {
+    await ap.goto(BASE + '/#/settings'); await ap.waitForSelector('[data-loc]'); await ap.click('[data-loc]');
+    await ap.waitForSelector('.sheet .gf-handle >> nth=3');
+    await ap.tap('.sheet [data-shrink]'); await ap.tap('.sheet [data-quick]');
+    await ap.waitForTimeout(400); await shot(ap, '34-geofence-mobile');
   });
   await browser.close();
 }

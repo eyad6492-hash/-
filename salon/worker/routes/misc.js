@@ -1,7 +1,7 @@
 import { HttpError, bad, forbidden, json, newId, notFound, nowISO, readJson, reqStr, str, numOrNull, intOrNull, dateOrNull, oneOf } from '../lib/util.js';
 import { auditStmt, need, needAny, notifyStmts, managersWith, SETTINGS_DEFAULTS, createContext } from '../lib/context.js';
 import { attendanceFor, invoiceTotals, paymentTotals, duesFor, staffList, countedClause } from '../lib/data.js';
-import { round2, diffDays, minutesLabel, eachDay } from '../../public/js/shared.js';
+import { round2, diffDays, minutesLabel, eachDay, polygonError, polygonCentroid, haversine } from '../../public/js/shared.js';
 import { cleanupOrphans, storageHealth } from '../lib/files.js';
 
 // ======================= Leaves =======================
@@ -244,7 +244,7 @@ const settingsRoutes = {
     const loc = parseLoc(b);
     const id = newId('loc_');
     await ctx.env.DB.batch([
-      ctx.env.DB.prepare('INSERT INTO location_settings (id, name, lat, lng, radius_m, active, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(id, loc.name, loc.lat, loc.lng, loc.radius_m, 1, nowISO(), nowISO()),
+      ctx.env.DB.prepare('INSERT INTO location_settings (id, name, lat, lng, radius_m, shape, polygon_json, active, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(id, loc.name, loc.lat, loc.lng, loc.radius_m, loc.shape, loc.polygon_json, 1, nowISO(), nowISO()),
       auditStmt(ctx, 'إضافة موقع الصالون', { entity: 'location', entity_id: id, after: loc }),
     ]);
     return json({ id });
@@ -254,20 +254,31 @@ const settingsRoutes = {
     const l = await ctx.env.DB.prepare('SELECT * FROM location_settings WHERE id = ?').bind(ctx.params.id).first();
     if (!l) throw notFound();
     const b = await readJson(ctx.req);
-    const loc = parseLoc({ ...l, ...b });
+    const prevPoly = l.polygon_json ? JSON.parse(l.polygon_json) : null;
+    const loc = parseLoc({ ...l, polygon: prevPoly, ...b });
     const active = 'active' in b ? (b.active ? 1 : 0) : l.active;
     await ctx.env.DB.batch([
-      ctx.env.DB.prepare('UPDATE location_settings SET name = ?, lat = ?, lng = ?, radius_m = ?, active = ?, updated_at = ? WHERE id = ?').bind(loc.name, loc.lat, loc.lng, loc.radius_m, active, nowISO(), l.id),
+      ctx.env.DB.prepare('UPDATE location_settings SET name = ?, lat = ?, lng = ?, radius_m = ?, shape = ?, polygon_json = ?, active = ?, updated_at = ? WHERE id = ?').bind(loc.name, loc.lat, loc.lng, loc.radius_m, loc.shape, loc.polygon_json, active, nowISO(), l.id),
       auditStmt(ctx, 'تعديل موقع/نطاق الصالون', { entity: 'location', entity_id: l.id, before: l, after: { ...loc, active } }),
     ]);
     return json({ ok: true });
   },
 };
 function parseLoc(b) {
+  const name = reqStr(b.name, 'اسم الموقع', 80);
+  if (b.shape === 'polygon') {
+    // Drawn area: corners [[lat,lng],...]. lat/lng/radius are derived (centre + farthest corner) for maps & reports.
+    const poly = (Array.isArray(b.polygon) ? b.polygon : []).map((p) => [Number(p?.[0]), Number(p?.[1])].map((v) => Math.round(v * 1e7) / 1e7));
+    const err = polygonError(poly);
+    if (err) throw bad(err);
+    const [lat, lng] = polygonCentroid(poly);
+    const radius = Math.max(10, Math.ceil(Math.max(...poly.map((p) => haversine(lat, lng, p[0], p[1])))));
+    return { name, lat, lng, radius_m: radius, shape: 'polygon', polygon_json: JSON.stringify(poly) };
+  }
   const lat = numOrNull(b.lat), lng = numOrNull(b.lng), radius = intOrNull(b.radius_m);
   if (lat === null || lng === null || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw bad('إحداثيات غير صحيحة');
   if (radius === null || radius < 10 || radius > 5000) throw bad('نطاق السماح يجب أن يكون بين 10 و 5000 متر');
-  return { name: reqStr(b.name, 'اسم الموقع', 80), lat, lng, radius_m: radius };
+  return { name, lat, lng, radius_m: radius, shape: 'circle', polygon_json: null };
 }
 
 export const miscRoutes = { ...leaveRoutes, ...notificationRoutes, ...auditRoutes, ...closureRoutes, ...settingsRoutes };

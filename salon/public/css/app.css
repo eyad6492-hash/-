@@ -324,3 +324,23 @@ input[type=date], input[type=time], input[type=datetime-local] { direction: ltr;
 .rpt-preview { overflow: auto; border-radius: 14px; border: 1px solid var(--line); background: #2a2a2a; padding: 10px; max-height: 70vh; }
 .rpt-preview .rpt { transform-origin: top right; }
 @media (max-width: 719px) { .kpi .ic { display: none; } }
+
+/* ---------- Geofence editor (Leaflet) ---------- */
+.gf { display: flex; flex-direction: column; gap: 8px; }
+.gf-search { display: flex; gap: 8px; } .gf-search input { flex: 1; min-width: 0; }
+.gf-results { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; }
+.gf-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.gf-map, .gf-preview { width: 100%; height: min(56vh, 430px); border-radius: 14px; border: 1px solid var(--line-2); overflow: hidden; background: #111; z-index: 0; }
+.gf-preview { height: 220px; border-color: var(--line); }
+.gf-map .leaflet-tile-pane, .gf-preview .leaflet-tile-pane { filter: grayscale(.25) invert(.92) hue-rotate(180deg) brightness(.95) contrast(.92); }
+.gf-map.gf-drawing { cursor: crosshair; }
+.gf-info { font-size: 12.5px; color: var(--muted); background: var(--surface-2); border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; }
+.gf-handle { background: var(--gold-2); border: 3px solid #000; border-radius: 50%; box-shadow: 0 0 0 2px var(--gold-2), 0 4px 12px rgba(0,0,0,.6); }
+.gf-move { display: grid; place-items: center; background: #000; border: 2px solid var(--gold-2); border-radius: 50%; box-shadow: 0 4px 12px rgba(0,0,0,.6); cursor: move; }
+.gf-move svg { width: 22px; height: 22px; stroke: var(--gold-2); fill: none; stroke-width: 2; stroke-linecap: round; }
+.leaflet-container { font-family: inherit; }
+.leaflet-control-attribution { font-size: 10px; background: rgba(0,0,0,.6) !important; color: var(--muted) !important; }
+.leaflet-control-attribution a { color: var(--gold-2) !important; }
+.leaflet-bar a { background: #111 !important; color: var(--gold-2) !important; border-color: var(--line) !important; }
+@media (pointer: coarse) { .gf-handle { transform: scale(1.15); } }
+.form-grid > * { min-width: 0; } [data-shape].chips { flex-wrap: wrap; }
