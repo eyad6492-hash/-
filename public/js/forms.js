@@ -2,7 +2,7 @@
 import { html, raw, icon, field, inp, sel, ta, checks, formSheet, sheet, toast, readImageAsDataURL, esc, moneyText, date, logo } from './ui.js';
 import { get, post, put, lookups, invalidate } from './api.js';
 import { state } from './app.js';
-import { GOALS } from './goals.js';
+import { GOALS, DEFAULT_KPI, kpiChoices, kpiLabel, goalLabel } from './goals.js';
 import { BILLING_MODELS, PLATFORMS, PAY_METHODS, PAY_TYPES, TASK_PRIORITY, TASK_STATUS, RECURRENCE, CAMPAIGN_STATUS, VAULT_TYPES, SUB_TYPES, BILLING_MODES, addMonths, addDays, diffDays, tenure, defaultFirstDue } from './shared.js';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: state.settings.timezone || 'Asia/Riyadh' }).format(new Date());
@@ -436,6 +436,51 @@ export function paymentSuccess(r) {
     onMount: (el, close) => el.querySelector('[data-x="new"]').addEventListener('click', () => { close(); paymentForm({}).then((x) => { if (x) window.dispatchEvent(new HashChangeEvent('hashchange')); }); }),
   });
 }
+
+/** Goal editor used by the client file and the trial file: goal, custom name, description, main KPI. */
+export function goalFields(x = {}) {
+  const g = x.ad_goal || '';
+  const choices = g ? kpiChoices(g) : [];
+  const kpi = x.ad_kpi || (g ? DEFAULT_KPI[g] : '') || '';
+  const isCustomKpi = kpi && !choices.some((c) => c.key === kpi);
+  return html`<div class="field"><span>الهدف الإعلاني</span><input type="hidden" name="ad_goal" value="${g}">
+      <div class="chips" style="flex-wrap:wrap" data-goal-chips>${Object.entries(GOALS).map(([k, l]) => html`<button type="button" class="chip ${g === k ? 'active' : ''}" data-g="${k}">${l}</button>`)}</div></div>
+    <div data-goal-custom class="${g === 'other' ? '' : 'hidden'}">${field('اسم الهدف المخصص', inp('ad_goal_label', x.ad_goal_label, { ph: 'مثال: حجوزات المطعم' }))}</div>
+    <div class="field" data-kpi-box><span>المؤشر الرئيسي KPI لقياس النجاح</span>
+      <select name="ad_kpi_pick">${[...choices.map((c) => html`<option value="${c.key}" ${c.key === kpi ? raw('selected') : ''}>${c.label}</option>`), html`<option value="__custom" ${isCustomKpi || g === 'other' ? raw('selected') : ''}>مؤشر آخر (أكتبه)</option>`]}</select>
+      <input name="ad_kpi_custom" class="${isCustomKpi || g === 'other' ? '' : 'hidden'}" value="${isCustomKpi ? kpi : ''}" placeholder="اسم المؤشر وطريقة قياسه" style="margin-top:6px"></div>
+    ${field('وصف الهدف (اختياري)', ta('ad_goal_desc', x.ad_goal_desc, 'ما الذي يريده العميل تحديدًا من الحملة؟', 2))}`;
+}
+export function bindGoalFields(root) {
+  const q = (n) => root.querySelector(`[name="${n}"]`);
+  const syncKpi = () => { const c = q('ad_kpi_pick').value === '__custom'; q('ad_kpi_custom').classList.toggle('hidden', !c); };
+  root.querySelector('[data-goal-chips]')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-g]'); if (!b) return;
+    const g = b.dataset.g; q('ad_goal').value = g;
+    root.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('active', x === b));
+    root.querySelector('[data-goal-custom]').classList.toggle('hidden', g !== 'other');
+    q('ad_kpi_pick').innerHTML = [...kpiChoices(g).map((c) => `<option value="${esc(c.key)}" ${c.key === DEFAULT_KPI[g] ? 'selected' : ''}>${esc(c.label)}</option>`), `<option value="__custom" ${g === 'other' ? 'selected' : ''}>مؤشر آخر (أكتبه)</option>`].join('');
+    syncKpi();
+  });
+  q('ad_kpi_pick')?.addEventListener('change', syncKpi);
+}
+export const pickGoal = (d) => ({ ad_goal: d.ad_goal || null, ad_goal_label: d.ad_goal === 'other' ? d.ad_goal_label || null : null, ad_kpi: d.ad_kpi_pick === '__custom' ? d.ad_kpi_custom || null : d.ad_kpi_pick || null, ad_goal_desc: d.ad_goal_desc || null });
+
+export function goalForm(client) {
+  return formSheet({
+    title: 'الهدف الإعلاني للعميل', submit: 'حفظ الهدف',
+    body: html`${goalFields(client)}<p class="xs muted" style="margin:0">يُستخدم الهدف تلقائيًا عند إنشاء التقارير القادمة، ولا يغيّر التقارير المحفوظة سابقًا.</p>`,
+    onMount: (el) => bindGoalFields(el),
+    onSubmit: async (d) => {
+      const g = pickGoal(d);
+      if (!g.ad_goal) throw new Error('اختر الهدف الإعلاني');
+      if (g.ad_goal === 'other' && !g.ad_goal_label) throw new Error('اكتب اسم الهدف المخصص');
+      await put(`/api/clients/${client.id}`, g);
+      toast(`تم حفظ الهدف: ${goalLabel(g.ad_goal, g.ad_goal_label)}`); return true;
+    },
+  });
+}
+export { kpiLabel };
 
 export async function nextDueForm(client, sub) {
   const cur = sub?.next_due || '';

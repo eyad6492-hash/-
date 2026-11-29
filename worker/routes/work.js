@@ -44,7 +44,8 @@ function reportFields(b) {
   if (!f.period_from || !f.period_to) throw bad('حدد فترة التقرير');
   if (f.period_to < f.period_from) throw bad('نهاية الفترة قبل بدايتها');
   // Goal-based review: the exact metrics used (custom ones included) and the edited analysis.
-  if (b.goal !== undefined) f.goal = oneOf(b.goal, ['views', 'whatsapp', 'sales', 'leads', 'engagement', 'other'], 'other');
+  if (b.goal !== undefined) f.goal = oneOf(b.goal, [...['views', 'clicks', 'traffic', 'whatsapp', 'messages', 'sales', 'conversions', 'app_installs', 'awareness', 'leads', 'engagement', 'other'], 'full'], 'other');
+  if (b.campaign_name !== undefined) f.campaign_name = str(b.campaign_name, 200);
   if (Array.isArray(b.metrics)) {
     const UNITS = ['num', 'sar', 'pct', 'x'];
     const list = b.metrics.slice(0, 40).map((m) => ({
@@ -63,6 +64,19 @@ function reportFields(b) {
     f.summary = a.highlights; f.recommendations = a.recommendations;
   }
   return f;
+}
+
+function checkImage(r) {
+  const mime = String(r?.mime || '');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) throw bad('الصورة يجب أن تكون JPG أو PNG أو WebP');
+  const data = String(r?.data || '').replace(/^data:[^,]+,/, '');
+  if (!/^[A-Za-z0-9+/=]+$/.test(data)) throw bad('ملف الصورة غير صالح');
+  const size = Math.floor((data.length * 3) / 4);
+  if (size > 1.3 * 1024 * 1024) throw bad('حجم الصورة كبير — الحد 1.3 ميجابايت');
+  const head = atob(data.slice(0, 16));
+  const ok = mime === 'image/jpeg' ? head.charCodeAt(0) === 0xff && head.charCodeAt(1) === 0xd8 : mime === 'image/png' ? head.slice(1, 4) === 'PNG' : head.slice(0, 4) === 'RIFF';
+  if (!ok) throw bad('محتوى الملف لا يطابق نوع الصورة');
+  return { mime, data, size };
 }
 
 export const workRoutes = {
@@ -252,8 +266,39 @@ export const workRoutes = {
     if (!r) throw notFound('التقرير غير موجود');
     const prev = await ctx.env.DB.prepare('SELECT * FROM reports WHERE client_id = ? AND platform = ? AND id != ? AND period_to <= ? ORDER BY period_to DESC, created_at DESC LIMIT 1').bind(r.client_id, r.platform, r.id, r.period_from).first();
     const parse = (x) => (x ? { ...x, metrics: x.metrics ? JSON.parse(x.metrics) : null, analysis: x.analysis ? JSON.parse(x.analysis) : null } : null);
-    const c = await ctx.env.DB.prepare('SELECT business_type, ad_goal FROM clients WHERE id = ?').bind(r.client_id).first();
-    return json({ report: { ...parse(r), business_type: c?.business_type || null, client_goal: c?.ad_goal || null }, previous: parse(prev) });
+    const c = await ctx.env.DB.prepare('SELECT business_type, ad_goal, ad_goal_label, ad_kpi FROM clients WHERE id = ?').bind(r.client_id).first();
+    const { results: images } = await ctx.env.DB.prepare('SELECT id, caption, size FROM report_images WHERE report_id = ? ORDER BY created_at').bind(r.id).all();
+    return json({ report: { ...parse(r), business_type: c?.business_type || null, client_goal: c?.ad_goal || null, client_goal_label: c?.ad_goal_label || null, client_kpi: c?.ad_kpi || null, images }, previous: parse(prev) });
+  },
+  // Campaign screenshots attached to a report (max 6, authenticated only).
+  'POST /api/reports/:id/images': async (ctx) => {
+    need(ctx, 'reports.create');
+    const r = await ctx.env.DB.prepare('SELECT id, client_id FROM reports WHERE id = ?').bind(ctx.params.id).first();
+    if (!r) throw notFound();
+    const n = await ctx.env.DB.prepare('SELECT COUNT(*) n FROM report_images WHERE report_id = ?').bind(r.id).first();
+    if (n.n >= 6) throw bad('الحد الأقصى 6 صور لكل تقرير');
+    const b = await readJson(ctx.req);
+    const img = checkImage(b);
+    const id = newId('ri_');
+    await ctx.env.DB.batch([
+      ctx.env.DB.prepare('INSERT INTO report_images (id, report_id, mime, size, data, caption, created_at) VALUES (?,?,?,?,?,?,?)').bind(id, r.id, img.mime, img.size, img.data, str(b.caption, 200), nowISO()),
+      ctx.env.DB.prepare('UPDATE reports SET has_images = 1 WHERE id = ?').bind(r.id),
+    ]);
+    await log(ctx, 'إرفاق صورة بالتقرير', { entity: 'report', entity_id: r.id, client_id: r.client_id });
+    return json({ id });
+  },
+  'GET /api/reports/:id/images/:img': async (ctx) => {
+    if (!can(ctx, 'reports.view') && !can(ctx, 'reports.create')) need(ctx, 'reports.view');
+    const i = await ctx.env.DB.prepare('SELECT mime, data FROM report_images WHERE id = ? AND report_id = ?').bind(ctx.params.img, ctx.params.id).first();
+    if (!i) throw notFound();
+    return new Response(Uint8Array.from(atob(i.data), (ch) => ch.charCodeAt(0)), { headers: { 'content-type': i.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
+  },
+  'DELETE /api/reports/:id/images/:img': async (ctx) => {
+    need(ctx, 'reports.create');
+    await ctx.env.DB.prepare('DELETE FROM report_images WHERE id = ? AND report_id = ?').bind(ctx.params.img, ctx.params.id).run();
+    const n = await ctx.env.DB.prepare('SELECT COUNT(*) n FROM report_images WHERE report_id = ?').bind(ctx.params.id).first();
+    await ctx.env.DB.prepare('UPDATE reports SET has_images = ? WHERE id = ?').bind(n.n ? 1 : 0, ctx.params.id).run();
+    return json({ ok: true });
   },
   // Most recent review of a client (to compare the new one with), optionally for a given goal.
   'GET /api/clients/:id/last-review': async (ctx) => {
@@ -287,7 +332,7 @@ export const workRoutes = {
     need(ctx, 'reports.create');
     const r = await ctx.env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(ctx.params.id).first();
     if (!r) throw notFound();
-    await ctx.env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(r.id).run();
+    await ctx.env.DB.batch([ctx.env.DB.prepare('DELETE FROM report_images WHERE report_id = ?').bind(r.id), ctx.env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(r.id)]);
     await log(ctx, 'حذف تقرير', { entity: 'report', entity_id: r.id, client_id: r.client_id });
     return json({ ok: true });
   },

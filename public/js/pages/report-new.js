@@ -4,7 +4,7 @@ import { setTitle, go } from '../app.js';
 import { PLATFORMS, addDays } from '../shared.js';
 import { today } from '../forms.js';
 import { reportPaper } from './report.js';
-import { GOALS, UNITS, templateFor, resolveMetrics, usedMetrics, fmtMetric, analyze, analysisText, calcNeeds } from '../goals.js';
+import { GOALS, REPORT_TYPES, UNITS, templateFor, resolveMetrics, usedMetrics, fmtMetric, analyze, analysisText, calcNeeds, goalLabel, kpiLabel } from '../goals.js';
 
 const DRAFT = 'mbcc_review_draft_v2';
 const loadDraft = () => { try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch { return null; } };
@@ -23,14 +23,23 @@ export default async function reviewForm(main, params, q, stale) {
   const editing = !!params.id;
   const clients = await lookups.clients();
   if (stale()) return;
-  let r, clientGoal = null, prevReview = null;
+  let r, clientGoal = null, clientGoalLabel = null, clientKpi = null, campaigns = [], prevReview = null;
   if (editing) {
     const d = await get(`/api/reports/${params.id}`);
     r = d.report;
     r.goal = r.goal || 'sales';
     r.metrics = r.metrics || legacyMetrics(r);
     r.analysis = r.analysis || { highlights: r.summary || '', strengths: '', improvements: '', recommendations: r.recommendations || '' };
-    clientGoal = r.client_goal;
+    clientGoal = r.client_goal; clientGoalLabel = r.client_goal_label; clientKpi = r.client_kpi;
+  } else if (q.from) {
+    // «إنشاء تقرير مشابه»: same client, type, platform, campaign and metric names — new period, empty numbers
+    const src = (await get(`/api/reports/${q.from}`)).report;
+    const len = Math.max(1, (Date.parse(src.period_to) - Date.parse(src.period_from)) / 864e5 + 1);
+    const from = addDays(src.period_to, 1) <= today() ? addDays(src.period_to, 1) : addDays(today(), -(len - 1));
+    r = { client_id: src.client_id, platform: src.platform, campaign_name: src.campaign_name || '', period_from: from, period_to: addDays(from, len - 1) > today() ? today() : addDays(from, len - 1), goal: src.goal || 'sales',
+      metrics: (src.metrics || legacyMetrics(src)).map((m) => ({ ...m, value: null, auto: false })), hidden: [], analysis: null, notes: '' };
+    clientGoal = src.client_goal; clientGoalLabel = src.client_goal_label; clientKpi = src.client_kpi;
+    toast('تم تجهيز تقرير مشابه — أدخل أرقام الفترة الجديدة');
   } else {
     const draft = loadDraft();
     r = draft && (!q.client || draft.client_id === q.client) ? draft : { client_id: q.client || '', platform: 'TikTok', period_from: addDays(today(), -6), period_to: today(), goal: null, metrics: null, hidden: [], analysis: null, notes: '' };
@@ -44,7 +53,8 @@ export default async function reviewForm(main, params, q, stale) {
   const applyClient = async (id, keepGoal = false) => {
     const d = await get(`/api/clients/${id}`).catch(() => null);
     const c = d?.client;
-    clientGoal = c?.ad_goal || null;
+    clientGoal = c?.ad_goal || null; clientGoalLabel = c?.ad_goal_label || null; clientKpi = c?.ad_kpi || null;
+    campaigns = (d?.campaigns || []).map((k) => k.name);
     if (!keepGoal || !r.goal) setGoal(clientGoal || 'sales', true);
     if (c?.platforms?.[0] && !editing) r.platform = c.platforms[0];
     const budget = r.metrics.find((m) => m.key === 'budget');
@@ -55,20 +65,23 @@ export default async function reviewForm(main, params, q, stale) {
     const old = new Map((r.metrics || []).map((m) => [m.key, m]));
     const custom = (r.metrics || []).filter((m) => m.custom);
     r.goal = g;
-    r.metrics = [...templateFor(g).map((m) => (old.has(m.key) && !fresh ? { ...m, value: old.get(m.key).auto ? null : old.get(m.key).value, label: old.get(m.key).label, unit: old.get(m.key).unit } : m)), ...custom];
+    const base = templateFor(g);
+    if (clientKpi && g === clientGoal) base.sort((a, b) => (b.key === clientKpi) - (a.key === clientKpi));
+    r.metrics = [...base.map((m) => (old.has(m.key) && !fresh ? { ...m, value: old.get(m.key).auto ? null : old.get(m.key).value, label: old.get(m.key).label, unit: old.get(m.key).unit } : m)), ...custom];
     r.hidden = [];
     r.analysis = null;
   };
   if (!editing && r.client_id && !r.metrics) await applyClient(r.client_id);
+  else if (!editing && r.client_id && !campaigns.length) { const d = await get(`/api/clients/${r.client_id}`).catch(() => null); campaigns = (d?.campaigns || []).map((k) => k.name); clientGoal ||= d?.client?.ad_goal || null; clientGoalLabel ||= d?.client?.ad_goal_label || null; clientKpi ||= d?.client?.ad_kpi || null; }
   if (!r.metrics) setGoal('sales', true);
 
   const header = () => html`<div class="stepper">${[['1', 'البيانات'], ['2', 'التحليل'], ['3', 'النتيجة']].map(([k, l]) => html`<div class="step ${+k === stepN ? 'on' : +k < stepN ? 'done' : ''}"><span class="sn">${+k < stepN ? icon('check', 'sm') : k}</span>${l}</div>`)}</div>`;
-  const clientCard = () => { const c = clients.find((x) => x.id === r.client_id); return c ? html`<div class="item" data-pick-client>${logo(c)}<div class="it-body"><div class="it-title">${c.name}</div><div class="it-sub">هدف العميل: ${clientGoal ? GOALS[clientGoal] : 'غير محدد'}</div></div>${icon('chevD', 'sm')}</div>` : html`<div class="item" data-pick-client><span class="logo" style="background:var(--surface-2)">${icon('user')}</span><div class="it-body"><div class="it-title">اختر العميل</div></div>${icon('chevD', 'sm')}</div>`; };
+  const clientCard = () => { const c = clients.find((x) => x.id === r.client_id); return c ? html`<div class="item" data-pick-client>${logo(c)}<div class="it-body"><div class="it-title">${c.name}</div><div class="it-sub">هدف العميل: ${clientGoal ? goalLabel(clientGoal, clientGoalLabel) : 'غير محدد'}${clientKpi ? ` • KPI: ${kpiLabel(clientGoal, clientKpi)}` : ''}</div></div>${icon('chevD', 'sm')}</div>` : html`<div class="item" data-pick-client><span class="logo" style="background:var(--surface-2)">${icon('user')}</span><div class="it-body"><div class="it-title">اختر العميل</div></div>${icon('chevD', 'sm')}</div>`; };
   const visible = () => resolveMetrics(r.metrics.filter((m) => !r.hidden.includes(m.key)));
   const metricRow = (m) => {
     const needs = calcNeeds(m.key);
     return html`<div class="mrow ${m.auto ? 'auto' : ''}" data-key="${m.key}">
-      <div class="mrow-h"><span class="mrow-l">${m.label} <span class="xs muted">(${UNITS[m.unit]})</span></span>
+      <div class="mrow-h"><span class="mrow-l">${m.key === clientKpi && r.goal === clientGoal ? '★ ' : ''}${m.label} <span class="xs muted">(${UNITS[m.unit]})</span></span>
         <button type="button" class="icon-btn" data-medit title="تعديل الاسم والوحدة">${icon('edit', 'sm')}</button><button type="button" class="icon-btn" data-mhide title="إخفاء">${icon('x', 'sm')}</button></div>
       <input type="number" inputmode="decimal" step="any" data-mval value="${m.auto ? '' : m.value ?? ''}" placeholder="${m.auto ? `تلقائي: ${fmtMetric(m)}` : needs ? 'يُحسب تلقائيًا أو أدخله' : '—'}">
       ${m.auto ? html`<span class="xs" style="color:var(--cyan)">= ${fmtMetric(m)} (محسوب من بياناتك)</span>` : ''}</div>`;
@@ -80,13 +93,14 @@ export default async function reviewForm(main, params, q, stale) {
   const step1 = () => html`${header()}
     <div class="stack">
       ${clientCard()}
-      <div class="field"><span class="small muted">هدف هذه المراجعة ${r.goal !== clientGoal && clientGoal ? html`<span class="badge b-gold">مختلف عن هدف العميل — لا يغيّر ملفه</span>` : ''}</span>
-        <div class="chips" style="flex-wrap:wrap;margin-top:6px" data-goals>${Object.entries(GOALS).map(([k, l]) => html`<button type="button" class="chip ${r.goal === k ? 'active' : ''}" data-goal="${k}">${l}${k === clientGoal ? ' ★' : ''}</button>`)}</div></div>
-      <div class="grid-2"><label class="field"><span>المنصة</span>${sel('platform', PLATFORMS, r.platform)}</label><div></div></div>
+      <div class="field"><span class="small muted">نوع التقرير ${r.goal !== clientGoal && clientGoal ? html`<span class="badge b-gold">غير المقترح — لا يغيّر هدف العميل</span>` : ''}</span>
+        <div class="chips" style="flex-wrap:wrap;margin-top:6px" data-goals>${Object.entries(REPORT_TYPES).map(([k, l]) => html`<button type="button" class="chip ${r.goal === k ? 'active' : ''}" data-goal="${k}">${l}${k === clientGoal ? ' ★ مقترح' : ''}</button>`)}</div></div>
+      <div class="grid-2"><label class="field"><span>المنصة</span>${sel('platform', PLATFORMS, r.platform)}</label>
+        <label class="field"><span>اسم الحملة (اختياري)</span><input name="campaign_name" list="camp-list" value="${r.campaign_name || ''}" placeholder="اختر أو اكتب"><datalist id="camp-list">${campaigns.map((k) => html`<option value="${k}">`)}</datalist></label></div>
       <div class="field"><span class="small muted">فترة المراجعة</span>
         <div class="chips" style="margin:6px 0">${[['7', 'آخر 7 أيام'], ['14', 'آخر 14 يوم'], ['month', 'هذا الشهر'], ['prev', 'الشهر الماضي'], ['30', 'آخر 30 يوم']].map(([k, l]) => html`<button type="button" class="chip" data-period="${k}">${l}</button>`)}</div>
         <div class="grid-2"><input type="date" name="period_from" value="${r.period_from}"><input type="date" name="period_to" value="${r.period_to}"></div></div>
-      <div class="section-head" style="margin:6px 2px 0"><h3 style="font-size:15px">مؤشرات ${GOALS[r.goal]}</h3><span class="xs muted">كلها اختيارية</span></div>
+      <div class="section-head" style="margin:6px 2px 0"><h3 style="font-size:15px">مؤشرات ${REPORT_TYPES[r.goal]}</h3><span class="xs muted">كلها اختيارية • ✕ للإخفاء</span></div>
       <div data-mbox>${metricsBox()}</div>
       <button class="btn primary lg block" data-next style="margin-top:6px">التالي ${icon('arrowL')}</button>
     </div>`;
@@ -105,11 +119,11 @@ export default async function reviewForm(main, params, q, stale) {
   const payload = () => {
     const c = clients.find((x) => x.id === r.client_id) || {};
     const metrics = usedMetrics(r.metrics.filter((m) => !r.hidden.includes(m.key)));
-    return { client_id: r.client_id, platform: r.platform, period_from: r.period_from, period_to: r.period_to, goal: r.goal, metrics, analysis: r.analysis, notes: r.notes, _c: c };
+    return { client_id: r.client_id, platform: r.platform, campaign_name: r.campaign_name || null, period_from: r.period_from, period_to: r.period_to, goal: r.goal, metrics, analysis: r.analysis, notes: r.notes, _c: c, kpi: r.goal === clientGoal ? clientKpi : null };
   };
   const step3 = () => {
     const p = payload();
-    return html`${header()}${reportPaper({ ...p, client_name: p._c.name, store_name: p._c.store_name, logo: p._c.logo }, null)}
+    return html`${header()}<p class="small muted" style="margin:0 2px 8px">${icon('eye', 'sm')} معاينة التقرير قبل الحفظ</p>${reportPaper({ ...p, client_name: p._c.name, store_name: p._c.store_name, logo: p._c.logo, client_kpi: p.kpi }, null)}
       <div class="row" style="margin-top:14px"><button class="btn ghost" data-back>${icon('arrowR')} تعديل</button><button class="btn primary lg grow" data-save>${icon('save')} حفظ المراجعة</button></div>`;
   };
 
@@ -182,7 +196,7 @@ export default async function reviewForm(main, params, q, stale) {
     if (sv) {
       sv.disabled = true;
       try {
-        const { _c, ...body } = payload();
+        const { _c, kpi: _k, ...body } = payload();
         const res = editing ? await put(`/api/reports/${params.id}`, body) : await post('/api/reports', body);
         clearDraft();
         go(`#/reports/${editing ? params.id : res.id}?saved=1`);

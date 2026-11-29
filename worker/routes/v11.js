@@ -30,6 +30,7 @@ function trialFields(b, ctx) {
     platforms: jsonArr(b.platforms), start_date: start, days, end_date: addDays(start, days - 1), daily_budget: daily,
     total_budget: numOrNull(b.total_budget) ?? (daily !== null ? Math.round(daily * days * 100) / 100 : null), actual_spend: numOrNull(b.actual_spend),
     alert_days: Math.max(0, Math.min(30, intOrNull(b.alert_days) ?? 1)), notes: str(b.notes, 5000),
+    ad_goal: oneOf(b.ad_goal, ['views', 'clicks', 'traffic', 'whatsapp', 'messages', 'sales', 'conversions', 'app_installs', 'awareness', 'leads', 'engagement', 'other'], null), ad_goal_label: str(b.ad_goal_label, 80), ad_kpi: str(b.ad_kpi, 80), decision_note: str(b.decision_note, 2000),
     store_url: url(b.store_url), account_url: url(b.account_url), ads_url: url(b.ads_url),
   };
 }
@@ -47,7 +48,7 @@ export async function trialsForDate(ctx, date) {
       OR (?1 < ?2 AND (EXISTS (SELECT 1 FROM trial_checks k WHERE k.trial_id = t.id AND k.date = ?1)
         OR (t.status IN ('converted','no_deal','stopped') AND substr(COALESCE(t.converted_at, t.updated_at), 1, 10) > ?1))))
     ORDER BY t.end_date, t.name`).bind(date, ctx.today).all();
-  return results.map((t) => ({ id: t.id, name: t.name, store_name: t.store_name, business_type: t.business_type, phone: t.phone, platforms: parseArr(t.platforms), start_date: t.start_date, end_date: t.end_date, days: t.days,
+  return results.map((t) => ({ id: t.id, name: t.name, store_name: t.store_name, business_type: t.business_type, phone: t.phone, ad_goal: t.ad_goal, ad_goal_label: t.ad_goal_label, ad_kpi: t.ad_kpi, notes: t.notes, state: trialState(t, ctx.today), platforms: parseArr(t.platforms), start_date: t.start_date, end_date: t.end_date, days: t.days,
     status: t.status, day_no: diffDays(t.start_date, date) + 1, days_left: diffDays(date, t.end_date), checked: !!t.checked_at, checked_at: t.checked_at, checked_by: t.checked_by, task: `متابعة عميل تجربة – ${t.name}` }));
 }
 
@@ -83,11 +84,11 @@ export const v11Routes = {
     const t = await ctx.env.DB.prepare('SELECT * FROM trials WHERE id = ?').bind(ctx.params.id).first();
     if (!t) throw notFound('التجربة غير موجودة');
     const { results: history } = await ctx.env.DB.prepare("SELECT * FROM activity_log WHERE entity = 'trial' AND entity_id = ? ORDER BY created_at DESC").bind(t.id).all();
-    const { results: checks } = await ctx.env.DB.prepare('SELECT date, user_name, checked_at FROM trial_checks WHERE trial_id = ? ORDER BY date').bind(t.id).all();
+    const { results: checks } = await ctx.env.DB.prepare('SELECT date, user_name, checked_at, metrics, note FROM trial_checks WHERE trial_id = ? ORDER BY date').bind(t.id).all();
     const byDate = Object.fromEntries(checks.map((c) => [c.date, c]));
     const last = [t.end_date, ctx.today, t.converted_at ? addDays(t.converted_at.slice(0, 10), -1) : null].filter(Boolean).sort()[0];
     const days = [];
-    for (let d = t.start_date; d <= last && days.length < 366; d = addDays(d, 1)) days.push({ date: d, checked: !!byDate[d], user_name: byDate[d]?.user_name || null, checked_at: byDate[d]?.checked_at || null });
+    for (let d = t.start_date; d <= last && days.length < 366; d = addDays(d, 1)) days.push({ date: d, checked: !!byDate[d], user_name: byDate[d]?.user_name || null, checked_at: byDate[d]?.checked_at || null, metrics: byDate[d]?.metrics ? JSON.parse(byDate[d].metrics) : null, note: byDate[d]?.note || null });
     return json({ trial: deriveTrial(t, ctx.today), history, check_days: days, checked_count: days.filter((x) => x.checked).length });
   },
   'POST /api/trials': async (ctx) => {
@@ -121,9 +122,11 @@ export const v11Routes = {
     if (date > ctx.today) throw bad('لا يمكن التشييك لتاريخ مستقبلي');
     if (date < t.start_date || date > t.end_date) throw bad('هذا التاريخ خارج فترة التجربة');
     if (b.checked && t.status !== 'active' && date === ctx.today) throw bad('التجربة لم تعد نشطة');
+    const metrics = Array.isArray(b.metrics) ? JSON.stringify(b.metrics.slice(0, 40).map((m) => ({ key: String(m.key || '').replace(/[^a-z0-9_]/gi, '').slice(0, 40), label: str(m.label, 60) || '', unit: ['num', 'sar', 'pct', 'x'].includes(m.unit) ? m.unit : 'num', value: numOrNull(m.value), auto: !!m.auto })).filter((m) => m.value !== null)) : undefined;
     if (b.checked) {
-      await ctx.env.DB.prepare('INSERT INTO trial_checks (id, date, trial_id, user_id, user_name, checked_at) VALUES (?,?,?,?,?,?) ON CONFLICT(date, trial_id) DO NOTHING')
-        .bind(newId('tc_'), date, t.id, ctx.user.id, ctx.user.display_name, nowISO()).run();
+      await ctx.env.DB.prepare(`INSERT INTO trial_checks (id, date, trial_id, user_id, user_name, checked_at, metrics, note) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(date, trial_id) DO UPDATE SET metrics = COALESCE(excluded.metrics, trial_checks.metrics), note = COALESCE(excluded.note, trial_checks.note)`)
+        .bind(newId('tc_'), date, t.id, ctx.user.id, ctx.user.display_name, nowISO(), metrics ?? null, b.note !== undefined ? str(b.note, 2000) : null).run();
     } else {
       await ctx.env.DB.prepare('DELETE FROM trial_checks WHERE date = ? AND trial_id = ?').bind(date, t.id).run();
     }
@@ -154,7 +157,7 @@ export const v11Routes = {
         name: t.name, store_name: t.store_name, phone: t.phone, business_type: t.business_type, platforms: parseArr(t.platforms),
         store_url: t.store_url, tiktok_url: t.account_url, tiktok_ads_url: t.ads_url, daily_budget: t.daily_budget,
         start_date: dateOrNull(b.work_start_date) || t.start_date, notes: [t.notes, summary].filter(Boolean).join('\n\n'),
-        pay_alert_enabled: b.pay_alert_enabled, pay_alert_days: b.pay_alert_days,
+        pay_alert_enabled: b.pay_alert_enabled, pay_alert_days: b.pay_alert_days, ad_goal: t.ad_goal, ad_goal_label: t.ad_goal_label, ad_kpi: t.ad_kpi,
         subscription: b.subscription ? { start_date: ctx.today, ...b.subscription, platforms: b.subscription.platforms || parseArr(t.platforms) } : undefined,
       }, ' (تحويل من عملاء التجارب)');
       await db.batch([

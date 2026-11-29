@@ -126,7 +126,7 @@ PAY_STATUS.due = 'مستحق اليوم';
 PAY_STATUS.frozen = 'مجمد — بدون استحقاق';
 PAY_TYPES.commission = 'نسبة / عمولة';
 export const BILLING_MODELS = { subscription: 'اشتراك', commission: 'نسبة / عمولة' };
-export const TRIAL_STATUS = { active: 'تجربة نشطة', ending: 'تنتهي قريبًا', ended: 'انتهت التجربة', converted: 'تحولت إلى عميل', no_deal: 'لم يتم الاتفاق', stopped: 'متوقفة' };
+export const TRIAL_STATUS = { active: 'تجربة نشطة', ending: 'تنتهي قريبًا', ended: 'انتهت التجربة', converted: 'تحولت إلى عميل', no_deal: 'عدم المتابعة / لم يتم الاتفاق', stopped: 'متوقفة' };
 export const CHECK_STATUS = { done: 'مكتمل', progress: 'قيد المتابعة', none: 'لم يبدأ', attention: 'يحتاج تدخل' };
 export const DEFAULT_QUICK_CHECKLIST = [
   ['acct', 'مراجعة الحساب الإعلاني', true], ['camps', 'مراجعة الحملات', true], ['spend', 'مراجعة المصروف', true], ['orders', 'مراجعة الطلبات', false],

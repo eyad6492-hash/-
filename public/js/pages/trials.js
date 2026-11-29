@@ -2,7 +2,8 @@ import { html, raw, icon, mount, money, logo, date, dateShort, dateTime, empty, 
 import { get, post, put, del, invalidate } from '../api.js';
 import { can, setTitle, go, refresh, state } from '../app.js';
 import { TRIAL_STATUS, PLATFORMS, addDays } from '../shared.js';
-import { today, subscriptionFields, bindSubscriptionFields, pickSub } from '../forms.js';
+import { today, subscriptionFields, bindSubscriptionFields, pickSub, goalFields, bindGoalFields, pickGoal } from '../forms.js';
+import { templateFor, resolveMetrics, fmtMetric, UNITS, goalLabel, kpiLabel } from '../goals.js';
 import { waLink } from './client.js';
 
 export const TRIAL_BADGE = { active: 'b-cyan', ending: 'b-gold', ended: 'b-red', converted: 'b-green', no_deal: 'b-gray', stopped: 'b-gray', converting: 'b-gray' };
@@ -28,6 +29,7 @@ export async function trialForm(t = {}) {
         ${field('رابط المتجر', inp('store_url', t.store_url, { type: 'url', ph: 'https://' }))}${field('رابط الحساب', inp('account_url', t.account_url, { type: 'url', ph: 'https://' }))}
         ${field('رابط الحساب الإعلاني', inp('ads_url', t.ads_url, { type: 'url', ph: 'https://' }))}
         ${field('تنبيه قبل انتهاء التجربة (يوم)', inp('alert_days', t.alert_days ?? 1, { type: 'number', min: 0, attrs: 'max="30"' }))}</div>
+      <fieldset><legend>الهدف الإعلاني للتجربة</legend>${goalFields(t)}</fieldset>
       ${field('ملاحظات', ta('notes', t.notes, '', 3))}`,
     onMount: (el, _c, form) => {
       const upd = () => {
@@ -39,9 +41,11 @@ export async function trialForm(t = {}) {
       };
       el.querySelector('[data-presets]').addEventListener('click', (e) => { const b = e.target.closest('[data-days]'); if (b) { form.days.value = b.dataset.days; upd(); } });
       ['days', 'start_date', 'daily_budget'].forEach((k) => form[k].addEventListener('input', upd));
+      bindGoalFields(el);
     },
     onSubmit: async (d) => {
       delete d.end_date_view;
+      Object.assign(d, pickGoal(d)); delete d.ad_kpi_pick; delete d.ad_kpi_custom;
       const r = editing ? await put(`/api/trials/${t.id}`, d) : await post('/api/trials', d);
       toast(editing ? 'تم الحفظ' : 'تمت إضافة عميل التجربة'); return editing ? { id: t.id } : r;
     },
@@ -95,34 +99,100 @@ async function trialDetail(main, id, stale) {
   if (stale()) return;
   setTitle('ملف التجربة');
   const live = ['active', 'ending', 'ended'].includes(t.state);
+  const running = t.status === 'active' && todayStr >= t.start_date && todayStr <= t.end_date;
+  const todayRec = cdays.find((x) => x.date === todayStr);
+  const goal = t.ad_goal || 'other';
+  // today's review form: goal metrics (values from today's saved review, if any)
+  const saved = Object.fromEntries((todayRec?.metrics || []).filter((m) => !m.auto).map((m) => [m.key, m.value]));  // calculated values are recomputed, not frozen
+  let rv = templateFor(goal).map((m) => ({ ...m, value: saved[m.key] ?? null }));
+  for (const m of todayRec?.metrics || []) if (!m.auto && !rv.some((x) => x.key === m.key)) rv.push({ ...m, custom: true });
+  if (t.ad_kpi) rv.sort((a, b) => (b.key === t.ad_kpi) - (a.key === t.ad_kpi));
+  const mrow = (m) => html`<label class="mrow ${m.auto ? 'auto' : ''}" data-key="${m.key}"><span class="mrow-l">${m.key === t.ad_kpi ? '★ ' : ''}${m.label} <span class="xs muted">(${UNITS[m.unit]})</span></span>
+    <input type="number" inputmode="decimal" step="any" data-tv value="${m.auto ? '' : m.value ?? ''}" placeholder="${m.auto ? `تلقائي: ${fmtMetric(m)}` : '—'}" ${running ? '' : 'disabled'}></label>`;
+  const lastSpend = [...cdays].reverse().find((x) => x.metrics?.some((m) => m.key === 'spend'))?.metrics.find((m) => m.key === 'spend')?.value;
+
   mount(main, html`
-    <div class="card"><div class="row">${logo(t, 'lg')}<div class="grow"><h2 style="margin:0;font-size:20px">${t.name}</h2><div class="muted small">${[t.store_name, t.business_type].filter(Boolean).join(' • ')}</div>
-      <span class="badge ${TRIAL_BADGE[t.state]}" style="margin-top:6px">${TRIAL_STATUS[t.state] || t.state}</span></div></div>
-      ${live ? html`<div class="row" style="margin-top:12px"><div class="progress grow"><i style="width:${Math.min(100, (t.day_no / t.days) * 100)}%"></i></div><span class="small num">يوم ${t.day_no} من ${t.days}</span></div>
-        <div class="small" style="margin-top:6px;color:${t.days_left < 0 ? '#fb7185' : t.days_left <= t.alert_days ? 'var(--gold)' : 'var(--muted)'}">${t.days_left < 0 ? `انتهت منذ ${-t.days_left} يوم` : t.days_left === 0 ? 'تنتهي اليوم' : `تنتهي ${relDays(t.days_left)}`}</div>` : ''}
-      ${t.state === 'converted' ? html`<a class="btn success block" style="margin-top:12px" href="#/clients/${t.converted_client_id}">${icon('user')} فتح ملف العميل الرسمي</a>` : ''}
-      ${live && can('clients.create') ? html`<button class="btn primary lg block" style="margin-top:12px" data-convert>${icon('user_plus')} تحويل إلى عميل</button>` : ''}</div>
+    <div class="card trial-card"><div class="row">${logo(t, 'lg')}<div class="grow"><h2 style="margin:0;font-size:20px">${t.name} <span class="badge b-cyan" style="vertical-align:middle">تجربة</span></h2><div class="muted small">${[t.store_name, t.business_type].filter(Boolean).join(' • ')}</div>
+      <div class="row wrap" style="gap:6px;margin-top:6px"><span class="badge ${TRIAL_BADGE[t.state]}">${TRIAL_STATUS[t.state] || t.state}</span>${t.ad_goal ? html`<span class="badge b-pink">🎯 ${goalLabel(t.ad_goal, t.ad_goal_label)}</span>` : ''}${t.ad_kpi ? html`<span class="badge b-purple">KPI: ${kpiLabel(t.ad_goal, t.ad_kpi)}</span>` : ''}</div></div></div>
+      <div class="grid-4 trial-facts" style="margin-top:12px">
+        <div><span>البداية</span><b>${dateShort(t.start_date)}</b></div><div><span>المدة</span><b>${t.days} أيام</b></div>
+        <div><span>النهاية</span><b>${dateShort(t.end_date)}</b></div><div><span>${t.days_left >= 0 ? 'المتبقي' : 'انتهت منذ'}</span><b style="color:${t.days_left < 0 ? '#fb7185' : t.days_left <= 2 ? 'var(--gold)' : 'inherit'}">${t.days_left >= 0 ? `${t.days_left} يوم` : `${-t.days_left} يوم`}</b></div></div>
+      ${live && t.days_left >= 0 ? html`<div class="row" style="margin-top:12px"><div class="progress grow"><i style="width:${Math.min(100, (t.day_no / t.days) * 100)}%"></i></div><span class="small num">اليوم ${t.day_no} من ${t.days}</span></div>` : ''}
+      ${t.state === 'converted' ? html`<a class="btn success block" style="margin-top:12px" href="#/clients/${t.converted_client_id}">${icon('user')} فتح ملف العميل الرسمي</a>` : ''}</div>
+
+    ${running && can('followups.manage') ? html`<div class="section card ${todayRec ? 'review-done' : ''}" data-review>
+      <div class="section-head"><h3>${icon('calendarCheck', 'sm')} مراجعة اليوم — اليوم ${t.day_no} من ${t.days}</h3>${todayRec ? html`<span class="badge b-green">✓ مكتملة</span>` : html`<span class="badge b-gold">لم تكتمل</span>`}</div>
+      <p class="xs muted" style="margin:0 0 8px">${t.ad_goal ? `مؤشرات هدف «${goalLabel(t.ad_goal, t.ad_goal_label)}» — كلها اختيارية.` : 'لم يُحدَّد هدف لهذه التجربة — حدّده من «تعديل» لتظهر مؤشراته.'}${lastSpend != null && !saved.spend ? ` آخر إنفاق مسجل: ${n(lastSpend)} ر.س.` : ''}</p>
+      <div class="mgrid">${resolveMetrics(rv).map(mrow)}</div>
+      <label class="field" style="margin-top:10px"><span>ملاحظات اليوم</span><textarea data-tnote rows="2" placeholder="أداء الحملة، المشاكل، الإجراء المطلوب…">${todayRec?.note || ''}</textarea></label>
+      <button class="btn ${todayRec ? 'ghost' : 'success'} block lg" style="margin-top:10px" data-complete>${icon('check')} ${todayRec ? 'تحديث مراجعة اليوم' : 'تمت مراجعة اليوم'}</button>
+      ${todayRec ? html`<button class="link" style="margin-top:8px" data-uncomplete>إلغاء إتمام مراجعة اليوم</button>` : ''}
+      <p class="xs muted" style="margin:6px 0 0">إتمام المراجعة لا ينهي التجربة ولا يغيّر حالتها — يظهر العميل مجددًا غدًا حتى نهاية التجربة.</p></div>` : ''}
+
+    ${t.state === 'ended' && can('clients.edit') ? html`<div class="section card decision-card"><div class="section-head"><h3>${icon('flag', 'sm')} انتهت التجربة — ما القرار؟</h3></div>
+      <div class="grid-2">
+        ${can('clients.create') ? html`<button class="btn success" data-convert>${icon('user_plus')} تحويل لاشتراك مدفوع</button>` : ''}
+        <button class="btn primary" data-extend>${icon('clock')} تمديد التجربة</button>
+        <button class="btn ghost" data-decide="stopped">${icon('pause')} إيقاف التجربة</button>
+        <button class="btn ghost" data-decide="no_deal">${icon('x')} عدم متابعة العميل</button></div>
+      <p class="xs muted" style="margin:8px 0 0">لا يتم التحويل لاشتراك تلقائيًا — القرار لك.</p></div>`
+    : live && t.state !== 'ended' ? html`<div class="grid-3" style="margin-top:12px">
+      ${can('clients.create') ? html`<button class="btn sm success" data-convert>${icon('user_plus', 'sm')} تحويل</button>` : ''}
+      ${can('clients.edit') ? html`<button class="btn sm ghost" data-extend>${icon('clock', 'sm')} تمديد</button><button class="btn sm ghost" data-decide="stopped">إيقاف</button>` : ''}</div>` : ''}
+    ${t.decision_note ? html`<div class="section card"><b class="small">📝 ملاحظة القرار</b><p class="small" style="margin:6px 0 0;white-space:pre-wrap">${t.decision_note}</p></div>` : ''}
+
     <div class="grid-3" style="margin-top:12px">
       ${t.phone ? html`<a class="btn ghost" href="tel:${t.phone}">${icon('phone')}</a><a class="btn ghost" target="_blank" rel="noopener" href="${waLink(t.phone)}">${icon('whatsapp')}</a>` : html`<span></span><span></span>`}
       ${can('clients.edit') ? html`<button class="btn ghost" data-edit>${icon('edit')} تعديل</button>` : ''}</div>
     <div class="section card"><div class="kvlist">
-      <div><span>فترة التجربة</span><span>${date(t.start_date)} ← ${date(t.end_date)}</span></div><div><span>المدة</span><span>${t.days} أيام</span></div>
       <div><span>الميزانية اليومية</span><span>${money(t.daily_budget)}</span></div><div><span>الميزانية الإجمالية المتوقعة</span><span>${money(t.total_budget)}${t.daily_budget ? html` <span class="xs muted">(${n(t.daily_budget)} × ${t.days})</span>` : ''}</span></div>
       <div><span>المصروف الفعلي</span><span>${money(t.actual_spend)}</span></div><div><span>المنصات</span><span>${t.platforms.join('، ') || '—'}</span></div>
       <div><span>الجوال</span><span class="num">${t.phone || '—'}</span></div><div><span>تنبيه قبل الانتهاء</span><span>${t.alert_days} يوم</span></div>
       ${[['رابط المتجر', t.store_url], ['رابط الحساب', t.account_url], ['الحساب الإعلاني', t.ads_url]].filter((x) => x[1]).map(([k, v]) => html`<div><span>${k}</span><span><a class="link ltr" target="_blank" rel="noopener noreferrer" href="${v}">فتح</a></span></div>`)}
-      ${t.notes ? html`<div><span>ملاحظات</span><span style="white-space:pre-wrap">${t.notes}</span></div>` : ''}</div></div>
-    ${live && can('clients.edit') ? html`<div class="grid-3" style="margin-top:12px"><button class="btn sm ghost" data-st="no_deal">لم يتم الاتفاق</button><button class="btn sm ghost" data-st="stopped">إيقاف</button>${can('clients.delete') ? html`<button class="btn sm danger" data-del>${icon('trash', 'sm')} حذف</button>` : ''}</div>`
-    : !live && t.state !== 'converted' && can('clients.edit') ? html`<button class="btn ghost block" style="margin-top:12px" data-st="active">${icon('rotate')} إعادة تفعيل التجربة</button>` : ''}
+      ${t.notes ? html`<div><span>ملاحظات العميل</span><span style="white-space:pre-wrap">${t.notes}</span></div>` : ''}</div>
+      ${can('clients.delete') ? html`<button class="btn sm danger" style="margin-top:10px" data-del>${icon('trash', 'sm')} حذف التجربة</button>` : ''}
+      ${!live && t.state !== 'converted' && can('clients.edit') ? html`<button class="btn ghost block" style="margin-top:10px" data-st="active">${icon('rotate')} إعادة تفعيل التجربة</button>` : ''}</div>
+
     <div class="section card"><div class="section-head"><h3>${icon('calendarCheck', 'sm')} سجل المتابعة اليومية</h3><span class="small muted">${ccount} من ${cdays.length} يوم</span></div>
       ${cdays.length ? html`<div class="tday-grid">${cdays.map((x, i) => html`<div class="tday ${x.checked ? 'ok' : x.date === todayStr ? 'today' : 'miss'}" title="${x.checked ? `تمت المراجعة${x.user_name ? ' — ' + x.user_name : ''}` : 'لم تتم المراجعة'}"><span class="xs">يوم ${i + 1}</span><b>${x.checked ? '✓' : x.date === todayStr ? '•' : '✗'}</b><span class="xs muted">${dateShort(x.date)}</span></div>`)}</div>
-        <p class="xs muted" style="margin:8px 0 0">✓ تمت المراجعة • ✗ لم تتم • يتم التشييك من صفحة Checklist – المتابعة السريعة.</p>` : html`<p class="muted small" style="margin:0">تبدأ المتابعة من أول يوم في التجربة.</p>`}</div>
+        <div class="stack" style="margin-top:10px">${cdays.filter((x) => x.metrics?.length || x.note).reverse().map((x) => html`<div class="day-log"><b class="small">${date(x.date)}</b>
+          ${x.metrics?.length ? html`<div class="row wrap" style="gap:6px;margin-top:4px">${x.metrics.map((m) => html`<span class="badge b-gray">${m.label}: ${fmtMetric(m)}</span>`)}</div>` : ''}${x.note ? html`<div class="xs muted" style="margin-top:4px;white-space:pre-wrap">📝 ${x.note}</div>` : ''}</div>`)}</div>` : html`<p class="muted small" style="margin:0">تبدأ المتابعة من أول يوم في التجربة.</p>`}</div>
     <div class="section card"><div class="section-head"><h3>السجل</h3></div><div class="stack">${history.length ? history.map((h) => html`<div class="small" style="border-bottom:1px solid var(--border);padding:6px 0"><b>${h.action}</b> <span class="muted xs">• ${dateTime(h.created_at)} • ${h.user_name}</span>${h.details ? html`<div class="xs muted">${h.details}</div>` : ''}</div>`) : html`<p class="muted small" style="margin:0">—</p>`}</div></div>`);
+
+  main.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-tv]')) return;
+    const m = rv.find((x) => x.key === e.target.closest('[data-key]').dataset.key);
+    m.value = e.target.value === '' ? null : Number(e.target.value); m.auto = false;
+    for (const r of resolveMetrics(rv)) { const row = main.querySelector(`[data-review] [data-key="${r.key}"]`); if (!row || row.contains(e.target)) continue; row.classList.toggle('auto', r.auto); row.querySelector('input').placeholder = r.auto ? `تلقائي: ${fmtMetric(r)}` : '—'; }
+  });
   main.addEventListener('click', async (e) => {
     const x = e.target;
     try {
+      if (x.closest('[data-complete]')) {
+        const b = x.closest('[data-complete]'); b.disabled = true;
+        await put(`/api/trials/${t.id}/check`, { checked: true, metrics: resolveMetrics(rv).filter((m) => m.value !== null), note: main.querySelector('[data-tnote]').value });
+        toast(todayRec ? 'تم تحديث مراجعة اليوم' : '✓ تمت مراجعة اليوم — يظهر العميل غدًا تلقائيًا'); return refresh();
+      }
+      if (x.closest('[data-uncomplete]') && await confirmBox('إلغاء إتمام مراجعة اليوم؟ سيتم حذف أرقام وملاحظة هذا اليوم.', { danger: true, ok: 'إلغاء الإتمام' })) { await put(`/api/trials/${t.id}/check`, { checked: false }); toast('أُلغي الإتمام'); return refresh(); }
       if (x.closest('[data-convert]')) return convertTrial(t);
       if (x.closest('[data-edit]')) { if (await trialForm(t)) refresh(); return; }
+      if (x.closest('[data-extend]')) {
+        const r = await formSheet({ title: `تمديد تجربة ${t.name}`, submit: 'تمديد',
+          body: html`<div class="chips" data-ext>${[1, 2, 3, 5, 7].map((d) => html`<button type="button" class="chip" data-d="${d}">+${d} ${d === 1 ? 'يوم' : 'أيام'}</button>`)}</div>
+            ${field('عدد أيام التمديد', inp('add', 3, { type: 'number', min: 1, req: true }))}${field('ملاحظة (اختياري)', ta('note', '', 'سبب التمديد', 2))}`,
+          onMount: (el) => el.querySelector('[data-ext]').addEventListener('click', (ev) => { const b = ev.target.closest('[data-d]'); if (b) el.querySelector('[name=add]').value = b.dataset.d; }),
+          onSubmit: (d) => put(`/api/trials/${t.id}`, { days: t.days + Number(d.add), status: 'active', decision_note: d.note ? [t.decision_note, `تمديد ${d.add} يوم: ${d.note}`].filter(Boolean).join('\n') : t.decision_note }) });
+        if (r) { toast('تم تمديد التجربة'); refresh(); }
+        return;
+      }
+      const dc = x.closest('[data-decide]');
+      if (dc) {
+        const lbl = dc.dataset.decide === 'stopped' ? 'إيقاف التجربة' : 'عدم متابعة العميل';
+        const r = await formSheet({ title: lbl, submit: 'تأكيد', body: field('ملاحظة على القرار (اختياري)', ta('note', '', 'مثال: الميزانية غير مناسبة للعميل', 3)),
+          onSubmit: (d) => put(`/api/trials/${t.id}`, { status: dc.dataset.decide, decision_note: [t.decision_note, d.note ? `${lbl}: ${d.note}` : null].filter(Boolean).join('\n') || null }) });
+        if (r) { toast('تم حفظ القرار'); refresh(); }
+        return;
+      }
       const st = x.closest('[data-st]'); if (st) { await put(`/api/trials/${t.id}`, { status: st.dataset.st }); toast('تم تحديث الحالة'); return refresh(); }
       if (x.closest('[data-del]') && await confirmBox(`حذف تجربة ${t.name}؟`, { danger: true, ok: 'حذف' })) { await del(`/api/trials/${t.id}`); toast('تم الحذف'); go('#/trials'); }
     } catch (err) { toast(err.message, 'err'); }

@@ -3,7 +3,7 @@ import { get, post, del, put, invalidate, lookups } from '../api.js';
 import { can, setTitle, go, refresh, state } from '../app.js';
 import { dueLabel, addDays, BILLING_MODELS, SUB_TYPES, BILLING_MODES, SUB_STATUS, PAY_STATUS, PAY_METHODS, PAY_TYPES, CAMPAIGN_STATUS, TASK_PRIORITY, TASK_STATUS, RATINGS, QUOTE_STATUS, computeMetrics } from '../shared.js';
 import * as F from '../forms.js';
-import { GOALS } from '../goals.js';
+import { GOALS, goalLabel, kpiLabel, REPORT_TYPES } from '../goals.js';
 import { statusBadge } from './clients.js';
 
 const diffD = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
@@ -43,7 +43,7 @@ export default async function clientPage(main, { id }, q, stale) {
         <div class="grow"><h2 style="margin:0;font-size:20px;font-weight:800">${c.name}</h2>
           <div class="muted small">${[c.store_name, c.business_type].filter(Boolean).join(' • ') || '—'}</div>
           ${c.tenure ? html`<div class="small" style="color:var(--cyan);margin-top:2px">${icon('clock', 'sm')} معك منذ ${c.tenure.label}</div>` : ''}
-          <div class="row wrap" style="gap:6px;margin-top:6px">${statusBadge(c.status_display)}${c.flags.filter((f) => f !== c.status_display).slice(0, 3).map((f) => statusBadge(f))}${c.ad_goal ? html`<span class="badge b-pink">🎯 ${GOALS[c.ad_goal]}</span>` : ''}${c.billing_model === 'commission' ? html`<span class="badge b-cyan">نسبة / عمولة</span>` : ''}${c.tags.map((t) => html`<span class="badge b-purple">#${t}</span>`)}</div></div>
+          <div class="row wrap" style="gap:6px;margin-top:6px">${statusBadge(c.status_display)}${c.flags.filter((f) => f !== c.status_display).slice(0, 3).map((f) => statusBadge(f))}${c.ad_goal ? html`<span class="badge b-pink">🎯 ${goalLabel(c.ad_goal, c.ad_goal_label)}</span>` : ''}${c.billing_model === 'commission' ? html`<span class="badge b-cyan">نسبة / عمولة</span>` : ''}${c.tags.map((t) => html`<span class="badge b-purple">#${t}</span>`)}</div></div>
         <button class="icon-btn" data-menu aria-label="خيارات">${icon('more')}</button>
       </div>
       <div class="grid-4" style="margin-top:14px">
@@ -66,6 +66,11 @@ export default async function clientPage(main, { id }, q, stale) {
         <div class="row"><span class="kv-ic qc-cyan" style="width:42px;height:42px;border-radius:12px;display:grid;place-items:center">${icon('clock')}</span>
           <div class="grow"><div class="xs muted">العميل منذ ${date(c.start_date)}</div><div class="bold" style="font-size:18px">مدة التعامل: ${c.tenure ? c.tenure.label : 'يبدأ ' + date(c.start_date)}</div>
           ${c.tenure ? html`<div class="xs muted"><span class="num">${c.tenure.total_months}</span> شهر • <span class="num">${n(c.tenure.days, 0)}</span> يوم حتى اليوم</div>` : ''}</div></div></div>` : ''}
+      <div class="card goal-card" style="margin-bottom:12px;padding:14px">
+        <div class="row between"><b>${icon('target', 'sm')} الهدف الإعلاني للعميل</b>${can('clients.edit') ? html`<button class="btn sm ghost" data-act="goal">${icon('edit', 'sm')} ${c.ad_goal ? 'تعديل' : 'تحديد الهدف'}</button>` : ''}</div>
+        ${c.ad_goal ? html`<div class="row wrap" style="gap:8px;margin-top:8px"><span class="badge b-pink" style="font-size:14px">🎯 ${goalLabel(c.ad_goal, c.ad_goal_label)}</span>${c.ad_kpi ? html`<span class="badge b-purple" style="font-size:13px">KPI: ${kpiLabel(c.ad_goal, c.ad_kpi)}</span>` : ''}</div>
+          ${c.ad_goal_desc ? html`<p class="small muted" style="margin:8px 0 0;white-space:pre-wrap">${c.ad_goal_desc}</p>` : ''}`
+        : html`<p class="small muted" style="margin:6px 0 0">لم يُحدَّد هدف بعد — حدّده ليُجهَّز نموذج التقرير والمراجعة تلقائيًا.</p>`}</div>
       ${s && can('payments.view') ? billingCard() : ''}
       ${c.billing_model === 'commission' && can('payments.view') ? html`<div class="card" style="margin-bottom:12px;padding:14px"><div class="row between"><b>${icon('percent', 'sm')} عميل بنظام نسبة / عمولة</b><span class="badge b-cyan">بدون اشتراك ثابت</span></div>
         <p class="small muted" style="margin:6px 0 10px">لا تُنشأ له دفعات شهرية. سجّل الإيرادات أو النسبة المستحقة عند الحاجة.</p>
@@ -102,7 +107,7 @@ export default async function clientPage(main, { id }, q, stale) {
       </div></div>`,
 
     info: () => html`<div class="card"><div class="kvlist">
-      ${[['اسم العميل', c.name], ['المتجر / النشاط', c.store_name], ['نوع النشاط', c.business_type], ['الهدف الإعلاني', c.ad_goal ? GOALS[c.ad_goal] : 'غير محدد'], ['الجوال', c.phone ? html`<a class="num" href="tel:${c.phone}">${c.phone}</a>` : null], ['البريد', c.email],
+      ${[['اسم العميل', c.name], ['المتجر / النشاط', c.store_name], ['نوع النشاط', c.business_type], ['الهدف الإعلاني', c.ad_goal ? goalLabel(c.ad_goal, c.ad_goal_label) : 'غير محدد'], ['المؤشر الرئيسي KPI', c.ad_kpi ? kpiLabel(c.ad_goal, c.ad_kpi) : null], ['الجوال', c.phone ? html`<a class="num" href="tel:${c.phone}">${c.phone}</a>` : null], ['البريد', c.email],
         ['التصنيفات', c.category_names || null], ['المنصات', c.platforms.join('، ')], ['بداية العمل الفعلي', c.start_date ? date(c.start_date) : null], ['مدة التعامل', c.tenure ? `${c.tenure.label} (${n(c.tenure.days, 0)} يوم)` : null], ['تنبيه الدفع', c.pay_alert_enabled ? `مفعّل — قبل ${c.pay_alert_days} أيام` : 'غير مفعّل'], ['الميزانية اليومية', c.daily_budget ? money(c.daily_budget) : null],
         ['المراجعة كل', `${c.followup_every} يوم`], ['موعد التواصل القادم', c.next_contact_date ? date(c.next_contact_date) : null], ['تاريخ الإضافة', dateTime(c.created_at)],
         ...c.custom_fields.map((x) => [x.label, x.value])].map(([k, v]) => html`<div><span>${k}</span><span>${v || '—'}</span></div>`)}
@@ -173,7 +178,7 @@ export default async function clientPage(main, { id }, q, stale) {
       })}</div>` : empty('لا توجد دفعات', 'coins')}`,
 
     reports: () => html`${can('reports.create') ? html`<button class="btn primary block" data-act="report">${icon('bars')} إنشاء تقرير سريع</button>` : ''}
-      <div class="list" style="margin-top:10px">${d.reports?.length ? d.reports.map((r) => { const m = computeMetrics(r); return html`<a class="item" href="#/reports/${r.id}"><span class="logo sm" style="background:var(--surface-2);color:var(--cyan)">${icon('bars', 'sm')}</span><div class="it-body"><div class="it-title">${r.platform} • ${dateShort(r.period_from)} ← ${dateShort(r.period_to)}</div><div class="it-sub">مصروف ${n(r.spend)} • مبيعات ${n(r.sales)} • ROAS ${kpi.roas(m.roas)}</div></div>${icon('chevL', 'sm')}</a>`; }) : empty('لا توجد تقارير', 'bars')}</div>`,
+      <div class="list" style="margin-top:10px">${d.reports?.length ? d.reports.map((r) => html`<div class="item" style="cursor:default"><a class="row grow" href="#/reports/${r.id}" style="min-width:0;gap:10px;color:inherit"><span class="logo sm" style="background:var(--surface-2);color:var(--cyan)">${icon('bars', 'sm')}</span><div class="it-body"><div class="it-title">${r.goal ? REPORT_TYPES[r.goal] : 'تقرير أداء'}${r.campaign_name ? ` — ${r.campaign_name}` : ''}</div><div class="it-sub">${r.platform} • ${dateShort(r.period_from)} ← ${dateShort(r.period_to)} • أُنشئ ${dateShort(r.created_at)}${r.has_images ? ' • 🖼' : ''}</div></div></a>${can('reports.create') ? html`<a class="btn sm ghost" href="#/reports/new?from=${r.id}" title="إنشاء تقرير مشابه">${icon('copy', 'sm')}</a>` : ''}</div>`) : empty('لا توجد تقارير', 'bars')}</div>`,
 
     quotes: () => html`${can('quotes.create') ? html`<button class="btn primary block" data-act="quote">${icon('file')} إنشاء عرض سعر</button>` : ''}
       <div class="list" style="margin-top:10px">${d.quotes?.length ? d.quotes.map((x) => html`<a class="item" href="#/quotes/${x.id}"><span class="logo sm" style="background:var(--surface-2);color:var(--orange)">${icon('file', 'sm')}</span><div class="it-body"><div class="it-title">${x.number}</div><div class="it-sub">${date(x.date)} • ${moneyText(x.total)}</div></div><span class="badge b-gray">${QUOTE_STATUS[x.status]}</span></a>`) : empty('لا توجد عروض أسعار', 'file')}</div>`,
@@ -218,6 +223,7 @@ export default async function clientPage(main, { id }, q, stale) {
     payment: async () => after(await F.paymentForm({ client_id: c.id, remaining: s?.remaining, amount_due: s?.amount_due, next_due: s?.next_due, commission: c.billing_model === 'commission' })),
     delete: () => deleteClient(c),
     alert: async () => after(await F.alertForm(c)),
+    goal: async () => after(await F.goalForm(c)),
     'next-due': async () => after(await F.nextDueForm(c, s)),
     freeze: async () => after(await F.freezeForm(c)),
     unfreeze: async () => after(await F.unfreezeForm(c)),

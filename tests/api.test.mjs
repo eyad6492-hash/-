@@ -619,6 +619,72 @@ async function main() {
     const u = Object.fromEntries(g.usedMetrics(s).map((m) => [m.key, m.value])); assert.equal(u.roas, 12); assert.equal(u.cpa, 33.33); assert.equal(u.ctr, undefined, 'no CTR without impressions');
   });
 
+  console.log('\nv1.8 — التجارب في المراجعة اليومية، الأهداف، أنواع التقارير');
+  let t5, gq, rq;
+  await test('عميل تجريبي بهدف وملاحظات يظهر في خطة اليوم مع حساب الأيام', async () => {
+    t5 = ok(await owner('POST', '/api/trials', { name: 'محمد', start_date: addD(today, -2), days: 5, ad_goal: 'views', ad_kpi: 'video_views', notes: 'متجر جديد' }), 't').id;
+    const row = ok(await owner('GET', '/api/checklist'), 'c').trials.find((x) => x.id === t5);
+    assert.equal(row.day_no, 3); assert.equal(row.days, 5); assert.equal(row.days_left, 2); assert.equal(row.end_date, addD(today, 2));
+    assert.equal(row.ad_goal, 'views'); assert.equal(row.notes, 'متجر جديد'); assert.equal(row.state, 'active');
+  });
+  await test('إكمال مراجعة اليوم بأرقام وملاحظة لا يغيّر حالة التجربة ويعود غدًا', async () => {
+    ok(await owner('PUT', `/api/trials/${t5}/check`, { checked: true, metrics: [{ key: 'video_views', label: 'عدد المشاهدات', unit: 'num', value: 12000 }, { key: 'spend', label: 'الإنفاق', unit: 'sar', value: 150 }], note: 'أداء جيد' }), 'c');
+    const d = ok(await owner('GET', `/api/trials/${t5}`), 'g');
+    assert.equal(d.trial.status, 'active'); const day = d.check_days.find((x) => x.date === today);
+    assert.equal(day.metrics.length, 2); assert.equal(day.note, 'أداء جيد');
+    ok(await owner('PUT', `/api/trials/${t5}/check`, { checked: true, note: 'تحديث' }), 'update same day');
+    assert.equal(ok(await owner('GET', `/api/trials/${t5}`), 'g').check_days.find((x) => x.date === today).metrics.length, 2, 'metrics kept on update');
+    const tom = ok(await owner('GET', `/api/checklist?date=${addD(today, 1)}`), 'tom').trials.find((x) => x.id === t5); assert.equal(tom.checked, false); assert.equal(tom.day_no, 4);
+  });
+  await test('تنبيهات التجربة: يومان / يوم / اليوم / انتهت', async () => {
+    const mk = async (name, off, days) => ok(await owner('POST', '/api/trials', { name, start_date: addD(today, off), days }), name).id;
+    await mk('ت-يومان', 0, 3); await mk('ت-يوم', 0, 2); await mk('ت-اليوم', -1, 2); await mk('ت-انتهت', -5, 2);
+    const a = ok(await owner('GET', '/api/dashboard'), 'd').alerts.map((x) => x.text).join('\n');
+    assert.ok(a.includes('باقي يومان على انتهاء تجربة ت-يومان')); assert.ok(a.includes('باقي يوم واحد على انتهاء تجربة ت-يوم'));
+    assert.ok(a.includes('تجربة ت-اليوم تنتهي اليوم')); assert.ok(a.includes('انتهت تجربة ت-انتهت'));
+  });
+  await test('بعد الانتهاء: قرار مع ملاحظة، والتمديد يعيد التجربة', async () => {
+    const id = ok(await owner('GET', '/api/trials'), 'l').items.find((x) => x.name === 'ت-انتهت').id;
+    assert.equal(ok(await owner('GET', `/api/trials/${id}`), 'g').trial.state, 'ended');
+    ok(await owner('PUT', `/api/trials/${id}`, { status: 'no_deal', decision_note: 'الميزانية غير مناسبة' }), 'decide');
+    let t = ok(await owner('GET', `/api/trials/${id}`), 'g').trial; assert.equal(t.state, 'no_deal'); assert.equal(t.decision_note, 'الميزانية غير مناسبة');
+    ok(await owner('PUT', `/api/trials/${id}`, { status: 'active', days: 10 }), 'extend');
+    t = ok(await owner('GET', `/api/trials/${id}`), 'g').trial; assert.equal(t.state, 'active'); assert.equal(t.end_date, addD(today, 4));
+  });
+  await test('التحويل ينقل هدف التجربة للعميل', async () => {
+    const r = ok(await owner('POST', `/api/trials/${t5}/convert`, { subscription: { sub_type: 'open', monthly_amount: 900 } }), 'conv');
+    const c = ok(await owner('GET', `/api/clients/${r.client_id}`), 'g').client; assert.equal(c.ad_goal, 'views'); assert.equal(c.ad_kpi, 'video_views');
+  });
+  await test('هدف العميل: نقرات / مخصص مع الوصف والـKPI', async () => {
+    gq = ok(await owner('POST', '/api/clients', { name: 'عبد الرحمن القحطاني (اختبار)' }), 'c').id;
+    for (const g of ['views', 'whatsapp', 'sales', 'clicks', 'app_installs', 'awareness']) { ok(await owner('PUT', `/api/clients/${gq}`, { ad_goal: g }), g); assert.equal(ok(await owner('GET', `/api/clients/${gq}`), 'g').client.ad_goal, g); }
+    ok(await owner('PUT', `/api/clients/${gq}`, { ad_goal: 'other', ad_goal_label: 'حجوزات', ad_goal_desc: 'حجوزات طاولات', ad_kpi: 'عدد الحجوزات المؤكدة' }), 'custom');
+    const c = ok(await owner('GET', `/api/clients/${gq}`), 'g').client; assert.equal(c.ad_goal_label, 'حجوزات'); assert.equal(c.ad_kpi, 'عدد الحجوزات المؤكدة'); assert.equal(c.ad_goal_desc, 'حجوزات طاولات');
+  });
+  await test('التقرير: النوع واسم الحملة والصور والهدف الحالي للعميل', async () => {
+    rq = ok(await owner('POST', '/api/reports', { client_id: gq, platform: 'TikTok', period_from: addD(today, -6), period_to: today, goal: 'full', campaign_name: 'حملة الشتاء', metrics: [{ key: 'spend', label: 'الإنفاق', unit: 'sar', value: 500 }, { key: 'clicks', label: 'النقرات', unit: 'num', value: 900 }] }), 'r').id;
+    const JPG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
+    const im = ok(await owner('POST', `/api/reports/${rq}/images`, { mime: 'image/jpeg', data: JPG, caption: 'لقطة' }), 'img').id;
+    let r = ok(await owner('GET', `/api/reports/${rq}`), 'g').report;
+    assert.equal(r.goal, 'full'); assert.equal(r.campaign_name, 'حملة الشتاء'); assert.equal(r.images.length, 1); assert.equal(r.has_images, 1); assert.equal(r.client_goal, 'other');
+    assert.equal((await owner('GET', `/api/reports/${rq}/images/${im}`, undefined, true)).status, 200);
+    assert.equal((await anon('GET', `/api/reports/${rq}/images/${im}`)).status, 401);
+    ok(await owner('DELETE', `/api/reports/${rq}/images/${im}`), 'del img');
+    r = ok(await owner('GET', `/api/reports/${rq}`), 'g').report; assert.equal(r.images.length, 0); assert.equal(r.has_images, 0);
+  });
+  await test('تغيير هدف العميل لا يغيّر التقارير المحفوظة', async () => {
+    ok(await owner('PUT', `/api/clients/${gq}`, { ad_goal: 'sales' }), 'g');
+    const r = ok(await owner('GET', `/api/reports/${rq}`), 'g').report; assert.equal(r.goal, 'full'); assert.equal(r.metrics.length, 2); assert.equal(r.client_goal, 'sales');
+  });
+  await test('أنواع التقارير الستة وحساباتها', async () => {
+    const g = await import('../public/js/goals.js');
+    for (const k of ['views', 'clicks', 'whatsapp', 'sales', 'app_installs', 'full']) assert.ok(g.TEMPLATES[k].length >= 3 && g.REPORT_TYPES[k], k);
+    const w = g.templateFor('whatsapp'); w.find((m) => m.key === 'spend').value = 300; w.find((m) => m.key === 'conversations').value = 60;
+    assert.equal(g.usedMetrics(w).find((m) => m.key === 'cost_per_conversation').value, 5);
+    const c = g.templateFor('clicks'); c.find((m) => m.key === 'clicks').value = 400; c.find((m) => m.key === 'spend').value = 200; c.find((m) => m.key === 'impressions').value = 20000;
+    const u = Object.fromEntries(g.usedMetrics(c).map((m) => [m.key, m.value])); assert.equal(u.cpc, 0.5); assert.equal(u.ctr, 2);
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);

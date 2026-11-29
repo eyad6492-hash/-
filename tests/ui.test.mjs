@@ -163,6 +163,36 @@ try {
     if (!(await page.locator('.tday.ok').count())) errors.push('[trials-checklist] trial log does not show today as checked');
     await page.locator('.tday-grid').scrollIntoViewIfNeeded(); await shot('110-trial-log');
   }
+  // v1.8: goal card in client file
+  await page.goto(`${BASE}/#/clients/demo_c3`); await wait(1000);
+  await page.click('[data-act="goal"]'); await wait(400);
+  await page.click('.sheet [data-g="clicks"]'); await wait(150);
+  const kpiSel = await page.inputValue('.sheet [name=ad_kpi_pick]'); if (kpiSel !== 'clicks') errors.push('[goal] default KPI for clicks not preselected: ' + kpiSel);
+  await page.fill('.sheet [name=ad_goal_desc]', 'زيادة النقرات على المتجر');
+  await page.click('.sheet [data-submit]'); await wait(900); await shot('111-client-goal');
+  const cg = await page.evaluate(async () => (await (await fetch('/api/clients/demo_c3')).json()).client);
+  if (cg.ad_goal !== 'clicks' || cg.ad_kpi !== 'clicks') errors.push('[goal] not saved: ' + cg.ad_goal + '/' + cg.ad_kpi);
+  // v1.8: trial daily review with metrics
+  await page.evaluate(() => fetch('/api/trials/demo_tr1', { method: 'PUT', headers: { 'x-requested-with': 'mbcc', 'content-type': 'application/json' }, body: JSON.stringify({ ad_goal: 'whatsapp', ad_kpi: 'conversations' }) }));
+  await page.goto(`${BASE}/#/trials/demo_tr1`); await wait(1000);
+  if (await page.locator('[data-review]').count()) {
+    await page.fill('[data-review] [data-key="conversations"] [data-tv]', '25'); await page.fill('[data-review] [data-key="spend"] [data-tv]', '100');
+    await page.fill('[data-tnote]', 'مراجعة اختبار'); await page.click('[data-complete]'); await wait(1200); await shot('112-trial-review');
+    const day = await page.evaluate(async () => { const d = await (await fetch('/api/trials/demo_tr1')).json(); return { st: d.trial.status, day: d.check_days.find((x) => x.checked) }; });
+    if (!day.day || day.st !== 'active' || !day.day.metrics?.some((m) => m.key === 'cost_per_conversation' && m.value === 4)) errors.push('[trial-review] not saved correctly: ' + JSON.stringify(day));
+  } else errors.push('[trial-review] review card missing');
+  // v1.8: report type «full» + similar report
+  await page.goto(`${BASE}/#/reports/new?client=demo_c3`); await wait(1200);
+  if (!(await page.locator('[data-goal="clicks"]').textContent()).includes('مقترح')) errors.push('[report-type] client goal not suggested');
+  await page.click('[data-goal="full"]'); await wait(300);
+  await page.fill('[data-key="spend"] [data-mval]', '800'); await page.fill('[data-key="clicks"] [data-mval]', '1600');
+  await page.fill('[name=campaign_name]', 'حملة اختبار');
+  await page.click('[data-next]'); await wait(300); await page.click('[data-next]'); await wait(400); await shot('113-full-report-preview');
+  const pv = await page.textContent('[data-paper]'); if (!pv.includes('تقرير مفصل كامل') || !pv.includes('حملة اختبار') || pv.includes('ROAS')) errors.push('[report-type] preview content wrong');
+  await page.click('[data-save]'); await page.waitForSelector('.success-banner', { timeout: 10000 });
+  await page.click('a[href*="/reports/new?from="]'); await wait(1200);
+  const sim = await page.evaluate(() => [...document.querySelectorAll('[data-goal].active')].map((x) => x.dataset.goal).join());
+  if (sim !== 'full') errors.push('[similar] type not kept: ' + sim);
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });
   const dp = await desk.newPage(); dp.on('pageerror', (e) => errors.push(`[desktop] ${e.message}`));

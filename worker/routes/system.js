@@ -33,7 +33,7 @@ function buckets(from, to, unit) {
   return out;
 }
 
-const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'activity_log'];
+const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'report_images', 'activity_log'];
 const DEMO_TABLES = ['quick_checks', 'checklist_entries', 'vault_entries', 'campaign_snapshots', 'freezes', 'payments', 'followups', 'tasks', 'reports', 'quotes', 'campaigns', 'subscriptions', 'clients', 'service_templates', 'trials'];
 
 async function tableColumns(db, t) {
@@ -105,8 +105,11 @@ export const systemRoutes = {
     for (const r of up) if (r.pay_alert) alerts.push({ type: 'pay_alert', level: r.status === 'late' ? 'danger' : 'warn', client_id: r.client_id, link: '#/payments/upcoming',
       text: `💳 ${r.name}: ${r.days_to_due > 0 ? `دفعة ${Math.round(r.amount_due)} بعد ${r.days_to_due} يوم (${r.next_due})` : r.days_to_due === 0 ? `دفعة ${Math.round(r.amount_due)} مستحقة اليوم` : `دفعة متأخرة منذ ${-r.days_to_due} يوم`}` });
     for (const x of trialStates) {
-      if (x.st === 'ending') alerts.push({ type: 'trial_ending', level: 'warn', link: `#/trials/${x.id}`, text: `🧪 تجربة ${x.name} تنتهي ${x.end_date === t ? 'اليوم' : x.end_date}` });
-      if (x.st === 'ended') alerts.push({ type: 'trial_ended', level: 'info', link: `#/trials/${x.id}`, text: `🧪 انتهت تجربة ${x.name} — حوّلها إلى عميل أو حدّث حالتها` });
+      const left = diffDays(t, x.end_date);
+      if (x.st === 'ended') alerts.push({ type: 'trial_ended', level: 'danger', link: `#/trials/${x.id}`, text: `🧪 انتهت تجربة ${x.name} — اتخذ قرارًا: تحويل، تمديد، أو إيقاف` });
+      else if (left === 0) alerts.push({ type: 'trial_today', level: 'danger', link: `#/trials/${x.id}`, text: `🧪 تجربة ${x.name} تنتهي اليوم` });
+      else if (left === 1) alerts.push({ type: 'trial_1', level: 'warn', link: `#/trials/${x.id}`, text: `🧪 باقي يوم واحد على انتهاء تجربة ${x.name}` });
+      else if (left === 2) alerts.push({ type: 'trial_2', level: 'warn', link: `#/trials/${x.id}`, text: `🧪 باقي يومان على انتهاء تجربة ${x.name}` });
     }
     for (const c of cur) {
       const s = c.sub;
@@ -405,7 +408,7 @@ export const systemRoutes = {
   'POST /api/demo/clear': async (ctx) => {
     need(ctx, 'settings.manage');
     const db = ctx.env.DB;
-    const stmts = [db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
+    const stmts = [db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
     stmts.push(db.prepare("DELETE FROM activity_log WHERE client_id LIKE 'demo_%'"));
     await db.batch(stmts);
     await log(ctx, 'حذف البيانات التجريبية', { entity: 'demo' });

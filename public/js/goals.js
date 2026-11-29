@@ -2,13 +2,23 @@
 // Nothing here invents numbers: a value is shown only if it was entered or can be computed from entered values.
 
 export const GOALS = {
-  views: 'زيادة المشاهدات والوصول',
+  views: 'مشاهدات',
+  clicks: 'نقرات',
+  traffic: 'زيارات الموقع',
   whatsapp: 'رسائل واتساب',
-  sales: 'المبيعات عبر الموقع',
-  leads: 'جمع العملاء المحتملين',
-  engagement: 'التفاعل',
-  other: 'هدف آخر',
+  messages: 'محادثات',
+  sales: 'مبيعات',
+  conversions: 'تحويلات',
+  app_installs: 'تحميل تطبيق',
+  awareness: 'زيادة الوعي',
+  leads: 'عملاء محتملون',
+  engagement: 'تفاعل',
+  other: 'هدف مخصص',
 };
+export const GOAL_KEYS = Object.keys(GOALS);
+/** Report types = one per goal + a full detailed report. */
+export const REPORT_TYPES = { ...Object.fromEntries(GOAL_KEYS.map((k) => [k, k === 'other' ? 'تقرير مخصص' : `تقرير ${GOALS[k]}`])), full: 'تقرير مفصل كامل' };
+export const goalLabel = (g, custom) => (g === 'other' && custom ? custom : GOALS[g] || '—');
 export const UNITS = { num: 'عدد', sar: 'ر.س', pct: '%', x: 'x' };
 
 const div = (a, b) => (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b) || b === 0 ? null : a / b);
@@ -18,31 +28,64 @@ const mul = (x, k) => (x == null ? null : x * k);
 
 export const TEMPLATES = {
   views: [
-    ['video_views', 'عدد المشاهدات', 'num'], ['impressions', 'عدد مرات الظهور', 'num'], ['reach', 'الوصول', 'num'],
-    ['cpm', 'CPM (تكلفة الألف ظهور)', 'sar', C(['spend', 'impressions'], (v) => mul(div(v.spend, v.impressions), 1000))],
+    ['video_views', 'عدد المشاهدات', 'num'], ['spend', 'الإنفاق', 'sar'],
     ['cpv', 'تكلفة المشاهدة', 'sar', C(['spend', 'video_views'], (v) => div(v.spend, v.video_views))],
+    ['completion_rate', 'نسبة إكمال الفيديو', 'pct'], ['clicks', 'عدد النقرات', 'num'], ['impressions', 'مرات الظهور', 'num'],
+    ['ctr', 'نسبة النقر CTR', 'pct', C(['clicks', 'impressions'], (v) => mul(div(v.clicks, v.impressions), 100))],
+    ['reach', 'الوصول', 'num'], ['cpm', 'CPM (تكلفة الألف ظهور)', 'sar', C(['spend', 'impressions'], (v) => mul(div(v.spend, v.impressions), 1000))],
     ['view_rate', 'معدل المشاهدة', 'pct', C(['video_views', 'impressions'], (v) => mul(div(v.video_views, v.impressions), 100))],
-    ['spend', 'المبلغ المصروف', 'sar'], ['budget', 'الميزانية', 'sar'], ['videos', 'عدد الفيديوهات الإعلانية', 'num'],
+    ['budget', 'الميزانية', 'sar'], ['videos', 'عدد الفيديوهات الإعلانية', 'num'],
+  ],
+  clicks: [
+    ['clicks', 'عدد النقرات', 'num'], ['spend', 'الإنفاق', 'sar'], ['cpc', 'تكلفة النقرة CPC', 'sar', C(['spend', 'clicks'], (v) => div(v.spend, v.clicks))],
+    ['impressions', 'مرات الظهور / المشاهدات', 'num'], ['ctr', 'نسبة النقر CTR', 'pct', C(['clicks', 'impressions'], (v) => mul(div(v.clicks, v.impressions), 100))],
+    ['visits', 'عدد الزيارات', 'num'],
+  ],
+  traffic: [
+    ['visits', 'زيارات الموقع', 'num'], ['clicks', 'عدد النقرات', 'num'], ['spend', 'الإنفاق', 'sar'],
+    ['cost_per_visit', 'تكلفة الزيارة', 'sar', C(['spend', 'visits'], (v) => div(v.spend, v.visits))],
+    ['cpc', 'تكلفة النقرة CPC', 'sar', C(['spend', 'clicks'], (v) => div(v.spend, v.clicks))],
+    ['impressions', 'مرات الظهور', 'num'], ['ctr', 'نسبة النقر CTR', 'pct', C(['clicks', 'impressions'], (v) => mul(div(v.clicks, v.impressions), 100))],
   ],
   whatsapp: [
-    ['messages', 'عدد الرسائل', 'num'],
+    ['wa_clicks', 'النقرات على رابط واتساب', 'num'], ['conversations', 'محادثات واتساب', 'num'], ['spend', 'الإنفاق', 'sar'],
+    ['cost_per_conversation', 'تكلفة المحادثة', 'sar', C(['spend', 'conversations'], (v) => div(v.spend, v.conversations))],
+    ['leads', 'العملاء المحتملون', 'num'], ['messages', 'عدد الرسائل', 'num'],
     ['cost_per_message', 'تكلفة الرسالة', 'sar', C(['spend', 'messages'], (v) => div(v.spend, v.messages))],
-    ['spend', 'المبلغ المصروف', 'sar'], ['conversations', 'عدد المحادثات', 'num'], ['interested', 'عدد العملاء المهتمين', 'num'],
-    ['chat_sales', 'محادثات تحولت إلى مبيعات', 'num'],
+    ['interested', 'عدد العملاء المهتمين', 'num'], ['chat_sales', 'محادثات تحولت إلى مبيعات', 'num'],
     ['chat_cvr', 'نسبة التحويل من المحادثات إلى مبيعات', 'pct', C(['chat_sales', 'conversations|messages'], (v) => mul(div(v.chat_sales, v.conversations ?? v.messages), 100))],
     ['budget', 'الميزانية', 'sar'],
   ],
+  messages: [
+    ['conversations', 'عدد المحادثات', 'num'], ['spend', 'الإنفاق', 'sar'],
+    ['cost_per_conversation', 'تكلفة المحادثة', 'sar', C(['spend', 'conversations'], (v) => div(v.spend, v.conversations))],
+    ['leads', 'العملاء المحتملون', 'num'], ['clicks', 'عدد النقرات', 'num'],
+  ],
   sales: [
-    ['orders', 'عدد الطلبات', 'num'], ['sales', 'إجمالي قيمة المبيعات', 'sar'],
-    ['roas', 'ROAS', 'x', C(['sales', 'spend'], (v) => div(v.sales, v.spend))],
+    ['orders', 'عدد الطلبات / المبيعات', 'num'], ['sales', 'قيمة المبيعات', 'sar'], ['spend', 'الإنفاق', 'sar'],
     ['cpa', 'تكلفة الطلب CPA', 'sar', C(['spend', 'orders'], (v) => div(v.spend, v.orders))],
+    ['roas', 'ROAS', 'x', C(['sales', 'spend'], (v) => div(v.sales, v.spend))],
     ['cvr', 'معدل التحويل', 'pct', C(['orders', 'clicks'], (v) => mul(div(v.orders, v.clicks), 100))],
     ['clicks', 'عدد النقرات', 'num'], ['impressions', 'مرات الظهور', 'num'],
     ['ctr', 'CTR', 'pct', C(['clicks', 'impressions'], (v) => mul(div(v.clicks, v.impressions), 100))],
     ['cpc', 'CPC', 'sar', C(['spend', 'clicks'], (v) => div(v.spend, v.clicks))],
-    ['spend', 'المبلغ المصروف', 'sar'],
     ['aov', 'متوسط قيمة الطلب', 'sar', C(['sales', 'orders'], (v) => div(v.sales, v.orders))],
     ['budget', 'الميزانية', 'sar'],
+  ],
+  conversions: [
+    ['conversions', 'عدد التحويلات', 'num'], ['spend', 'الإنفاق', 'sar'],
+    ['cost_per_conversion', 'تكلفة التحويل', 'sar', C(['spend', 'conversions'], (v) => div(v.spend, v.conversions))],
+    ['clicks', 'عدد النقرات', 'num'], ['conv_rate', 'معدل التحويل', 'pct', C(['conversions', 'clicks'], (v) => mul(div(v.conversions, v.clicks), 100))],
+  ],
+  app_installs: [
+    ['installs', 'عدد التحميلات', 'num'], ['spend', 'الإنفاق', 'sar'],
+    ['cpi', 'تكلفة التحميل', 'sar', C(['spend', 'installs'], (v) => div(v.spend, v.installs))], ['clicks', 'عدد النقرات', 'num'],
+  ],
+  awareness: [
+    ['reach', 'الوصول', 'num'], ['impressions', 'مرات الظهور', 'num'],
+    ['frequency', 'معدل التكرار', 'num', C(['impressions', 'reach'], (v) => div(v.impressions, v.reach))],
+    ['cpm', 'CPM (تكلفة الألف ظهور)', 'sar', C(['spend', 'impressions'], (v) => mul(div(v.spend, v.impressions), 1000))],
+    ['spend', 'الإنفاق', 'sar'], ['video_views', 'عدد المشاهدات', 'num'],
   ],
   leads: [
     ['leads', 'عدد العملاء المحتملين', 'num'],
@@ -58,8 +101,23 @@ export const TEMPLATES = {
     ['likes', 'الإعجابات', 'num'], ['comments', 'التعليقات', 'num'], ['shares', 'المشاركات', 'num'], ['saves', 'الحفظ', 'num'],
     ['spend', 'المبلغ المصروف', 'sar'], ['budget', 'الميزانية', 'sar'],
   ],
-  other: [['spend', 'المبلغ المصروف', 'sar'], ['budget', 'الميزانية', 'sar']],
+  other: [['spend', 'الإنفاق', 'sar'], ['budget', 'الميزانية', 'sar']],
 };
+// Full detailed report: every metric, once, in a readable order.
+const FULL_ORDER = ['spend', 'impressions', 'reach', 'frequency', 'video_views', 'completion_rate', 'cpm', 'cpv', 'clicks', 'ctr', 'cpc', 'visits', 'cost_per_visit', 'wa_clicks', 'conversations', 'cost_per_conversation', 'messages', 'cost_per_message', 'leads', 'cpl', 'conversions', 'cost_per_conversion', 'conv_rate', 'orders', 'sales', 'cpa', 'roas', 'aov', 'cvr', 'installs', 'cpi', 'engagements', 'cpe', 'engagement_rate', 'budget'];
+{
+  const all = new Map(Object.values(TEMPLATES).flat().map((m) => [m[0], m]));
+  TEMPLATES.full = FULL_ORDER.filter((k) => all.has(k)).map((k) => all.get(k));
+}
+/** Suggested main KPI per goal (metric key). */
+export const DEFAULT_KPI = { views: 'video_views', clicks: 'clicks', traffic: 'visits', whatsapp: 'conversations', messages: 'conversations', sales: 'orders', conversions: 'conversions', app_installs: 'installs', awareness: 'reach', leads: 'leads', engagement: 'engagements' };
+/** Metric choices for the KPI picker of a goal: [{key,label}] */
+export const kpiChoices = (g) => (TEMPLATES[g] || []).filter((m) => !m[3] || true).map(([key, label]) => ({ key, label }));
+export function kpiLabel(goal, kpi) {
+  if (!kpi) return null;
+  const m = Object.values(TEMPLATES).flat().find((x) => x[0] === kpi);
+  return m ? m[1] : kpi;
+}
 
 /** Fresh metric list for a goal: [{key,label,unit,value:null,calc?}] */
 export function templateFor(goal) {
@@ -164,6 +222,19 @@ export function analyze(goal, list, previous = null) {
     const top = parts.sort((a, b) => val(b[0]) - val(a[0]))[0];
     if (top && parts.length > 1) out.strengths.push(`أكثر أشكال التفاعل: ${top[1]} (${f(top[0])}).`);
     change('engagements', 'عدد التفاعلات'); change('cpe', 'تكلفة التفاعل', false); change('engagement_rate', 'معدل التفاعل');
+  }
+  if (!['views', 'whatsapp', 'sales', 'leads', 'engagement'].includes(goal)) {
+    // generic, still data-only: main results with their cost, plus previous-review changes
+    const costOf = { clicks: 'cpc', visits: 'cost_per_visit', conversations: 'cost_per_conversation', conversions: 'cost_per_conversion', installs: 'cpi', reach: 'cpm', video_views: 'cpv', orders: 'cpa', leads: 'cpl', engagements: 'cpe' };
+    for (const k of ['video_views', 'reach', 'impressions', 'clicks', 'visits', 'wa_clicks', 'conversations', 'leads', 'conversions', 'installs', 'orders']) {
+      if (val(k) == null || (goal !== 'full' && !(TEMPLATES[goal] || []).some((x) => x[0] === k))) continue;
+      out.highlights.push(`${m[k].label}: ${f(k)}${costOf[k] && val(costOf[k]) != null ? ` بتكلفة ${f(costOf[k])} لكل وحدة` : ''}.`);
+      change(k, m[k].label); if (costOf[k]) change(costOf[k], m[costOf[k]]?.label || costOf[k], false);
+    }
+    if (val('sales') != null) out.highlights.push(`قيمة المبيعات ${f('sales')}${val('roas') != null ? ` (ROAS ${f('roas')})` : ''}.`);
+    if (val('ctr') != null) out.highlights.push(`نسبة النقر CTR ${f('ctr')}.`);
+    if (val('frequency') != null) out.highlights.push(`معدل تكرار ظهور الإعلان ${f('frequency')} مرة لكل شخص.`);
+    if (val('completion_rate') != null) out.highlights.push(`نسبة إكمال الفيديو ${f('completion_rate')}.`);
   }
   for (const x of resolveMetrics(list).filter((y) => y.custom && y.value !== null)) out.highlights.push(`${x.label}: ${fmtMetric(x)}.`);
   return out;

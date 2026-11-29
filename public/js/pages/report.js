@@ -1,8 +1,8 @@
-import { html, icon, mount, n, fixed, date, kpi, toast, copyText, confirmBox } from '../ui.js';
-import { get, del } from '../api.js';
-import { can, setTitle, go, state, identitySrc } from '../app.js';
+import { html, icon, mount, n, fixed, date, kpi, toast, copyText, confirmBox, readImageAsDataURL } from '../ui.js';
+import { get, del, post } from '../api.js';
+import { can, setTitle, go, refresh, state, identitySrc } from '../app.js';
 import { computeMetrics } from '../shared.js';
-import { GOALS, fmtMetric } from '../goals.js';
+import { GOALS, REPORT_TYPES, fmtMetric, goalLabel } from '../goals.js';
 import { exportPdf } from '../pdf.js';
 import { waLink } from './client.js';
 
@@ -20,7 +20,11 @@ function delta(cur, prev, invert = false) {
 function goalPaper(r, prev) {
   const used = r.metrics.filter((x) => x.value !== null && x.value !== undefined);
   const pv = prev?.metrics ? Object.fromEntries(prev.metrics.filter((x) => x.value != null).map((x) => [x.key, x.value])) : {};
+  const kpiKey = r.client_kpi && (r.goal === r.client_goal || !r.client_goal) ? r.client_kpi : null;
+  if (kpiKey) used.sort((a, b) => (b.key === kpiKey) - (a.key === kpiKey));
   const big = used.slice(0, 4), rest = used.slice(4);
+  // comparison bars vs the previous report (only metrics present in both)
+  const bars = used.filter((x) => pv[x.key] != null && x.key !== 'budget').slice(0, 6).map((x) => { const mx = Math.max(x.value, pv[x.key]) || 1; return { x, cur: (x.value / mx) * 100, prev: (pv[x.key] / mx) * 100 }; });
   const lowerIsBetter = new Set(['cpm', 'cpv', 'cost_per_message', 'cpa', 'cpc', 'cpl', 'cpe', 'spend']);
   const d = (x) => (pv[x.key] != null && x.key !== 'budget' ? delta(x.value, pv[x.key], lowerIsBetter.has(x.key)) : '');
   const a = r.analysis || {};
@@ -28,14 +32,18 @@ function goalPaper(r, prev) {
   return html`<div class="paper" data-paper>
     <div class="p-head">
       ${show ? html`<img src="${identitySrc()}" alt="">` : ''}
-      <div class="grow"><h2>تقرير أداء الحملة الإعلانية</h2><div class="p-meta"><b>${r.client_name || ''}</b>${r.store_name && r.store_name !== r.client_name ? ` • ${r.store_name}` : ''}${r.business_type ? ` • ${r.business_type}` : ''}</div>
-        <div class="p-meta">${r.platform} • الفترة: ${date(r.period_from)} – ${date(r.period_to)}</div>
-        <div class="p-goal">🎯 الهدف: ${GOALS[r.goal] || r.goal}</div></div>
+      <div class="grow"><h2>${REPORT_TYPES[r.goal] || 'تقرير أداء الحملة الإعلانية'}</h2><div class="p-meta"><b>${r.client_name || ''}</b>${r.store_name && r.store_name !== r.client_name ? ` • ${r.store_name}` : ''}${r.business_type ? ` • ${r.business_type}` : ''}</div>
+        <div class="p-meta">${r.platform}${r.campaign_name ? ` • الحملة: ${r.campaign_name}` : ''}</div>
+        <div class="p-meta">📅 الفترة: <b>${date(r.period_from)} – ${date(r.period_to)}</b></div>
+        <div class="p-goal">🎯 الهدف: ${r.goal === 'full' ? 'تقرير شامل لكل المؤشرات' : r.goal === r.client_goal ? goalLabel(r.goal, r.client_goal_label) : GOALS[r.goal] || r.goal}</div></div>
       ${r.logo ? html`<img src="${r.logo}" alt="" style="width:52px;height:52px;border-radius:12px">` : ''}
     </div>
-    ${big.length ? html`<div class="p-grid">${big.map((x) => html`<div class="p-cell"><div class="k">${x.label}</div><div class="v num">${fmtMetric(x)}${d(x)}</div></div>`)}</div>` : ''}
+    ${big.length ? html`<div class="p-grid">${big.map((x) => html`<div class="p-cell ${x.key === kpiKey ? 'p-kpi' : ''}"><div class="k">${x.key === kpiKey ? '★ ' : ''}${x.label}</div><div class="v num">${fmtMetric(x)}${d(x)}</div></div>`)}</div>` : ''}
     ${rest.length ? html`<div class="p-grid4">${rest.map((x) => html`<div class="p-cell alt"><div class="k">${x.label}</div><div class="v num">${fmtMetric(x)}${d(x)}</div></div>`)}</div>` : ''}
     ${[['highlights', '📊 أبرز النتائج'], ['strengths', '💪 نقاط القوة'], ['improvements', '🔧 فرص التحسين'], ['recommendations', '💡 توصيات الفترة القادمة']].map(([k, l]) => (lines(a[k]).length ? html`<div class="p-sec"><h4>${l}</h4><ul>${lines(a[k]).map((x) => html`<li>${x}</li>`)}</ul></div>` : ''))}
+    ${bars.length ? html`<div class="p-sec"><h4>📈 مقارنة بالفترة السابقة</h4><div class="p-bars">${bars.map((b) => html`<div class="p-bar"><span>${b.x.label}</span><div class="tracks"><i class="cur" style="width:${Math.max(b.cur, 2)}%"></i><i class="prev" style="width:${Math.max(b.prev, 2)}%"></i></div></div>`)}</div>
+      <p style="font-size:11px;color:#6b7097;margin-top:4px">■ الفترة الحالية &nbsp; ■ الفترة السابقة</p></div>` : ''}
+    ${r.images?.length ? html`<div class="p-sec"><h4>🖼 لقطات من الحملة</h4><div class="p-images">${r.images.map((im) => html`<figure style="margin:0"><img src="/api/reports/${r.id}/images/${im.id}" alt="">${im.caption ? html`<figcaption>${im.caption}</figcaption>` : ''}</figure>`)}</div></div>` : ''}
     ${lines(r.notes).length ? html`<div class="p-sec"><h4>📝 ملاحظات الأداء</h4><ul>${lines(r.notes).map((x) => html`<li>${x}</li>`)}</ul></div>` : ''}
     ${prev?.metrics ? html`<div class="p-sec"><p style="font-size:12px;color:#6b7097">مقارنة بالمراجعة السابقة (${date(prev.period_from)} – ${date(prev.period_to)})</p></div>` : ''}
     <div class="p-foot"><span>${state.settings.provider_name || state.settings.app_name || 'Media Buyer Control Center'}${state.settings.provider_title ? ' • ' + state.settings.provider_title : ''}</span><span>${state.settings.report_footer || ''}</span></div>
@@ -124,8 +132,21 @@ export default async function reportPage(main, { id }, q, stale) {
         ${client?.phone ? html`<a class="btn sm ghost" target="_blank" rel="noopener" href="${waLink(client.phone, whatsappText(r))}">${icon('send', 'sm')} إرسال</a>` : html`<span></span>`}
         ${can('reports.create') ? html`<a class="btn sm ghost" href="#/reports/${r.id}/edit">${icon('edit', 'sm')} تعديل</a><button class="btn sm danger" data-del>${icon('trash', 'sm')} حذف</button>` : ''}
       </div>
+      ${can('reports.create') ? html`<div class="section card"><div class="section-head"><h3>${icon('image', 'sm')} صور ولقطات من الحملة</h3><span class="xs muted">${(r.images || []).length}/6</span></div>
+        <div class="row wrap" style="gap:8px">${(r.images || []).map((im) => html`<div class="thumb"><img src="/api/reports/${r.id}/images/${im.id}" alt=""><button class="icon-btn" data-rmimg="${im.id}" title="حذف">${icon('x', 'sm')}</button></div>`)}
+          ${(r.images || []).length < 6 ? html`<label class="thumb add">${icon('plus')}<input type="file" accept="image/*" hidden data-addimg></label>` : ''}</div>
+        <p class="xs muted" style="margin:6px 0 0">تظهر الصور داخل التقرير وملف PDF. محمية ولا تُفتح إلا بعد تسجيل الدخول.</p></div>
+      <a class="btn ghost block" style="margin-top:10px" href="#/reports/new?from=${r.id}">${icon('copy')} إنشاء تقرير مشابه لفترة جديدة</a>` : ''}
       <div class="section"><a class="link" href="#/clients/${r.client_id}?tab=reports">${icon('history', 'sm')} التقارير السابقة لهذا العميل</a></div>
     </div>`);
+  main.querySelector('[data-addimg]')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const url = await readImageAsDataURL(f, 1400);
+      await post(`/api/reports/${r.id}/images`, { mime: 'image/jpeg', data: url.split(',')[1] });
+      toast('تمت إضافة الصورة إلى التقرير'); refresh();
+    } catch (err) { toast(err.message, 'err'); }
+  });
   main.addEventListener('click', async (e) => {
     const t = e.target;
     if (t.closest('[data-wa]')) return copyText(whatsappText(r), 'تم نسخ التقرير — الصقه في واتساب');
@@ -138,5 +159,7 @@ export default async function reportPage(main, { id }, q, stale) {
       return;
     }
     if (t.closest('[data-del]') && await confirmBox('حذف هذا التقرير؟', { danger: true, ok: 'حذف' })) { await del(`/api/reports/${r.id}`); toast('تم حذف التقرير'); go('#/reports'); }
+    const rm = t.closest('[data-rmimg]');
+    if (rm && await confirmBox('حذف هذه الصورة من التقرير؟', { danger: true, ok: 'حذف' })) { await del(`/api/reports/${r.id}/images/${rm.dataset.rmimg}`); toast('تم حذف الصورة'); refresh(); }
   });
 }

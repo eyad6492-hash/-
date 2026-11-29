@@ -2,6 +2,7 @@ import { html, icon, mount, logo, date, empty, toast, sel } from '../ui.js';
 import { get, put, lookups } from '../api.js';
 import { setTitle, go } from '../app.js';
 import { CHECK_STATUS, addDays } from '../shared.js';
+import { goalLabel } from '../goals.js';
 import { today } from '../forms.js';
 
 const BADGE = { done: 'b-green', progress: 'b-gold', none: 'b-gray', attention: 'b-red' };
@@ -40,9 +41,11 @@ export default async function checklistPage(main, _p, q, stale) {
   const filters = () => html`<div class="chips" style="margin-top:12px">${[['all', 'الكل'], ['none', 'لم تتم متابعتهم'], ['progress', 'قيد المتابعة'], ['done', 'المكتملين'], ['attention', 'يحتاجون تدخل']].map(([key, l]) => html`<button class="chip ${filter === key ? 'active' : ''}" data-f="${key}">${l} <span class="cnt">${counts()[key]}</span></button>`)}</div>
     <div style="margin-top:8px">${sel('cat', cats.map((x) => ({ v: x.id, l: x.name })), cat, { empty: 'كل التصنيفات' })}</div>`;
 
-  const trialRow = (t) => html`<div class="item client-row ${t.checked ? 'checked' : ''}" data-trow="${t.id}">
+  const trialRow = (t) => html`<div class="item client-row trial-row ${t.checked ? 'checked' : ''}" data-trow="${t.id}">
       <button type="button" class="qc ${t.checked ? 'on' : ''}" data-tcheck="${t.id}" aria-pressed="${t.checked ? 'true' : 'false'}" aria-label="${t.task}" ${data.editable ? '' : 'disabled'}><span class="qc-box">${icon('check')}</span></button>
       <a class="grow" href="#/trials/${t.id}" style="min-width:0;color:inherit"><div class="it-title" style="white-space:normal">${t.task}</div>
+        <div class="row wrap" style="gap:4px;margin:3px 0"><span class="badge b-cyan">اليوم ${t.day_no} من ${t.days}</span><span class="badge ${t.days_left <= 1 ? 'b-red' : t.days_left <= 2 ? 'b-gold' : 'b-gray'}">${t.days_left === 0 ? 'تنتهي اليوم' : t.days_left === 1 ? 'متبقي يوم واحد' : t.days_left === 2 ? 'متبقي يومان' : `متبقي ${t.days_left} أيام`}</span>${t.ad_goal ? html`<span class="badge b-pink">🎯 ${goalLabel(t.ad_goal, t.ad_goal_label)}</span>` : ''}</div>
+        ${t.notes ? html`<div class="xs muted ellipsis">📝 ${t.notes}</div>` : ''}
         <div class="it-sub">${t.business_type ? `${t.business_type} • ` : ''}يوم ${t.day_no} من ${t.days} • ${t.days_left > 0 ? `تنتهي بعد ${t.days_left} يوم` : 'آخر يوم في التجربة'}${t.checked && t.checked_by ? ` • ✓ ${t.checked_by}` : ''}</div>
         <div class="xs muted">${icon('calendar', 'sm')} ${date(t.start_date)} ← ${date(t.end_date)}</div></a>
       <span class="badge b-cyan">تجربة</span></div>`;

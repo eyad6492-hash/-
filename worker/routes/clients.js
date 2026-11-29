@@ -31,7 +31,10 @@ function clientFields(b, partial = false) {
     logo: b.logo !== undefined ? (b.logo && /^data:image\/(png|jpe?g|webp);base64,/.test(b.logo) && b.logo.length < 400000 ? b.logo : null) : undefined,
     custom_fields: b.custom_fields !== undefined ? jsonArr((b.custom_fields || []).filter((x) => x && x.label).map((x) => ({ label: str(x.label, 60), value: str(x.value, 500) }))) : undefined,
   };
-  if (b.ad_goal !== undefined) f.ad_goal = oneOf(b.ad_goal, ['views', 'whatsapp', 'sales', 'leads', 'engagement', 'other'], null);
+  if (b.ad_goal !== undefined) f.ad_goal = oneOf(b.ad_goal, ['views', 'clicks', 'traffic', 'whatsapp', 'messages', 'sales', 'conversions', 'app_installs', 'awareness', 'leads', 'engagement', 'other'], null);
+  if (b.ad_goal_label !== undefined) f.ad_goal_label = str(b.ad_goal_label, 80);
+  if (b.ad_goal_desc !== undefined) f.ad_goal_desc = str(b.ad_goal_desc, 1000);
+  if (b.ad_kpi !== undefined) f.ad_kpi = str(b.ad_kpi, 80);
   if (b.billing_model !== undefined) f.billing_model = oneOf(b.billing_model, ['subscription', 'commission'], 'subscription');
   if (b.status !== undefined) f.status = oneOf(b.status, CLIENT_STATUSES, 'active');
   return f;
@@ -201,6 +204,7 @@ export const clientRoutes = {
     const db = ctx.env.DB;
     await db.prepare('DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id = ?)').bind(c.id).run();
     await db.batch([
+      db.prepare('DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id = ?)').bind(c.id),
       ...['subscriptions', 'freezes', 'payments', 'campaign_snapshots', 'campaigns', 'followups', 'reports', 'vault_entries', 'checklist_entries', 'quick_checks'].map((t) => db.prepare(`DELETE FROM ${t} WHERE client_id = ?`).bind(c.id)),
       db.prepare('UPDATE tasks SET client_id = NULL WHERE client_id = ?').bind(c.id),
       db.prepare('UPDATE quotes SET client_id = NULL WHERE client_id = ?').bind(c.id),

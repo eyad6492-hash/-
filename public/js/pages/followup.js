@@ -3,10 +3,11 @@ import { get, post } from '../api.js';
 import { can, setTitle, go, state } from '../app.js';
 import { RATINGS, CAMPAIGN_STATUS } from '../shared.js';
 import { RATE_BADGE } from './client.js';
+import { goalLabel } from '../goals.js';
 
 export default async function followupPage(main, _p, q, stale) {
   setTitle('المتابعة اليومية');
-  const [queue, hist] = await Promise.all([get('/api/followups/queue'), get('/api/followups')]);
+  const [queue, hist, ck] = await Promise.all([get('/api/followups/queue'), get('/api/followups'), get('/api/checklist').catch(() => ({ trials: [] }))]);
   if (stale()) return;
   const due = queue.items.filter((c) => c.due);
   if (q.client) return runWizard(main, queue, queue.items.filter((c) => c.id === q.client).length ? queue.items.filter((c) => c.id === q.client) : [{ id: q.client, name: '' }], true);
@@ -20,6 +21,11 @@ export default async function followupPage(main, _p, q, stale) {
         <div class="muted small">${due.length ? `${due.length} عميل مطلوب مراجعتهم اليوم` : 'لا يوجد عملاء بانتظار المراجعة 🎉'} • تمت مراجعة ${doneToday.length}</div>
         <div class="progress" style="margin-top:8px"><i style="width:${due.length + doneToday.length ? (doneToday.length / (due.length + doneToday.length)) * 100 : 100}%"></i></div></div>
       ${icon('chevL')}</div>
+    ${ck.trials?.length ? html`<div class="section"><div class="section-head"><h3>${icon('sparkles', 'sm')} عملاء التجارب — مراجعة اليوم (${ck.trials.filter((x) => x.checked).length}/${ck.trials.length})</h3></div>
+      <div class="list grid-auto">${ck.trials.map((t) => html`<a class="item trial-row ${t.checked ? 'checked' : ''}" href="#/trials/${t.id}">${logo(t)}<div class="it-body"><div class="it-title">${t.name} – تجربة إعلانية</div>
+        <div class="it-sub">اليوم ${t.day_no} من ${t.days} • ${t.days_left === 0 ? 'تنتهي اليوم' : t.days_left === 1 ? 'متبقي يوم واحد' : t.days_left === 2 ? 'متبقي يومان' : `متبقي ${t.days_left} أيام`} • تنتهي ${date(t.end_date)}</div>
+        <div class="xs muted">${t.ad_goal ? `🎯 ${goalLabel(t.ad_goal, t.ad_goal_label)}` : 'بدون هدف محدد'}${t.notes ? ` • 📝 ${t.notes}` : ''}</div></div>
+        <span class="badge ${t.checked ? 'b-green' : 'b-cyan'}">${t.checked ? '✓ تمت' : 'راجِع'}</span></a>`)}</div></div>` : ''}
     <div class="section"><div class="section-head"><h3>قائمة مراجعة اليوم (${due.length})</h3></div>
       <div class="list grid-auto">${due.length ? due.map((c) => html`<a class="item" href="#/followup?client=${c.id}">${logo(c)}<div class="it-body"><div class="it-title">${c.name}</div><div class="it-sub">${c.platforms.join(' / ') || '—'} • ${c.campaigns} حملة • آخر متابعة ${c.last_followup ? date(c.last_followup) : 'لا يوجد'}</div></div><span class="badge b-pink">مراجعة</span></a>`) : empty('أنجزت كل المراجعات المطلوبة اليوم', 'checkCircle')}</div></div>
     ${doneToday.length ? html`<div class="section"><div class="section-head"><h3>تمت مراجعتهم اليوم (${doneToday.length})</h3></div><div class="list grid-auto">${doneToday.map((c) => html`<a class="item" href="#/clients/${c.id}?tab=followups">${logo(c)}<div class="it-body"><div class="it-title">${c.name}</div></div><span class="badge b-green">${icon('check', 'sm')} تم</span></a>`)}</div></div>` : ''}
