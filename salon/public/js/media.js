@@ -71,16 +71,3 @@ export function gpsFix({ timeout = 20000 } = {}) {
   });
 }
 
-/** 64-bit difference hash (dHash) of an image → 16 hex chars. Same photo re-uploaded/resized ⇒ (almost) same hash. */
-export async function imageHash(blob) {
-  try {
-    const bmp = await createImageBitmap(blob);
-    const c = document.createElement('canvas'); c.width = 9; c.height = 8;
-    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, 9, 8);
-    const px = g.getImageData(0, 0, 9, 8).data;
-    const lum = (x, y) => { const i = (y * 9 + x) * 4; return px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114; };
-    let hex = '';
-    for (let y = 0; y < 8; y++) { let byte = 0; for (let x = 0; x < 8; x++) byte = (byte << 1) | (lum(x, y) > lum(x + 1, y) ? 1 : 0); hex += byte.toString(16).padStart(2, '0'); }
-    return hex;
-  } catch { return ''; }
-}

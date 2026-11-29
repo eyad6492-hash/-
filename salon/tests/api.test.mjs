@@ -405,11 +405,17 @@ async function main() {
   });
   await test('نفس الصورة المحفوظة مسبقاً تُكتشف حتى بدون قراءة', async () => {
     const bytes = receipt('X=1');
-    const f1 = ok(await barberA('POST', '/api/files?kind=invoice&phash=0f0f0f0f0f0f0f0f', undefined, { bytes }), 'u1').id;
+    const f1 = ok(await barberA('POST', '/api/files?kind=invoice', undefined, { bytes }), 'u1').id;
     ok(await barberA('POST', '/api/invoices', { amount: 33, image_file_id: f1 }), 's1');
-    const f2 = ok(await barberA('POST', '/api/files?kind=invoice&phash=0f0f0f0f0f0f0f0e', undefined, { bytes }), 'u2').id;
+    const f2 = ok(await barberA('POST', '/api/files?kind=invoice', undefined, { bytes }), 'u2').id;
     const r = await barberA('POST', '/api/invoices', { amount: 33, image_file_id: f2 });
     assert.equal(r.status, 409); assert.ok(r.data.duplicates.some((x) => /نفس صورة/.test(x.reason)));
+  });
+  await test('استبدال/إلغاء صورة بعد قراءتها يحذفها بدون خطأ', async () => {
+    const fid = await upR(barberA, 'TOTAL=12');
+    ok(await barberA('POST', '/api/invoices/scan', { file_id: fid }), 'scan');
+    ok(await barberA('DELETE', `/api/files/${fid}`), 'delete scanned photo');
+    assert.equal((await barberA('GET', `/api/files/${fid}`)).status, 404);
   });
   await test('الحلاق لا يرى تفاصيل فواتير غيره في تنبيه التكرار ولا يقرأ صور غيره', async () => {
     const fid = await upR(barberB, 'TOTAL=85.5;NO=A7781');

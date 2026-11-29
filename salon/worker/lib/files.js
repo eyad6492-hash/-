@@ -89,6 +89,8 @@ export async function deleteFile(ctx, meta) {
     await ctx.env.FILES.delete(keyOf(meta));
   }
   await ctx.env.DB.batch([
+    // readings of a photo that never became an invoice go with it (confirmed invoices keep theirs: their photos are never deleted)
+    ctx.env.DB.prepare('DELETE FROM invoice_scans WHERE file_id = ? AND invoice_id IS NULL').bind(meta.id),
     ctx.env.DB.prepare('DELETE FROM file_chunks WHERE file_id = ?').bind(meta.id),
     ctx.env.DB.prepare('DELETE FROM files WHERE id = ?').bind(meta.id),
   ]);

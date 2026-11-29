@@ -1,16 +1,6 @@
 // Possible-duplicate detection for invoice photos. Never blocks on its own: the barber is warned and decides.
 // Barbers only learn that a match exists — never another barber's invoice details.
 
-const hamming = (a, b) => {
-  if (!a || !b || a.length !== b.length) return 64;
-  let d = 0;
-  for (let i = 0; i < a.length; i += 8) {
-    let x = parseInt(a.slice(i, i + 8), 16) ^ parseInt(b.slice(i, i + 8), 16);
-    while (x) { d += x & 1; x >>>= 1; }
-  }
-  return d;
-};
-
 /**
  * @param f the uploaded photo's file row; scan = normalised OCR data (or null)
  * Same price twice in a row is normal in a barbershop, so amount alone is never treated as a duplicate.
@@ -31,12 +21,8 @@ export async function findDuplicates(ctx, { f, scan = null, userId, excludeInvoi
     add((await db.prepare(`SELECT i.id, i.number, i.user_id, i.status FROM files x JOIN invoice_images ii ON ii.file_id = x.id JOIN invoices i ON i.id = ii.invoice_id
       WHERE x.sha256 = ? AND x.id != ? LIMIT 5`).bind(f.sha256, f.id).all()).results, 'نفس صورة فاتورة مسجلة مسبقاً', 'strong');
   }
-  // 2) visually the same photo (perceptual hash)
-  if (f?.phash) {
-    const { results } = await db.prepare(`SELECT x.phash, i.id, i.number, i.user_id, i.status FROM files x JOIN invoice_images ii ON ii.file_id = x.id JOIN invoices i ON i.id = ii.invoice_id
-      WHERE x.kind = 'invoice' AND x.phash IS NOT NULL AND x.id != ? AND x.created_at > ? ORDER BY x.created_at DESC LIMIT 3000`).bind(f.id, sinceIso).all();
-    add(results.filter((r) => hamming(r.phash, f.phash) <= 5), 'صورة مطابقة تقريباً لفاتورة مسجلة', 'strong');
-  }
+  // (A perceptual-hash comparison was tried and dropped: receipts all look alike at thumbnail size, so it
+  //  flagged different receipts. Re-photos of the same receipt are caught by the printed number / total+date+time.)
   if (scan) {
     // 3) same printed invoice number
     if (scan.receipt_number && scan.receipt_number.replace(/\D/g, '').length >= 3) {

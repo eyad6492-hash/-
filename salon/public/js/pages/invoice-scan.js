@@ -2,7 +2,7 @@
 // extracted data + possible-duplicate warning. The reading is only a suggestion; the barber confirms.
 import { html, icon, n, toast, esc, raw } from '../ui.js';
 import { post, del, upload } from '../api.js';
-import { compressImage, imageHash } from '../media.js';
+import { compressImage } from '../media.js';
 
 export const scanMarkup = () => html`<div class="scan" data-scan>
   <div class="photo-drop" data-drop>${icon('camera', 'xl')}<b>صوّر الفاتورة</b><small class="muted">سنقرأ المبلغ والتفاصيل تلقائياً</small></div>
@@ -63,8 +63,7 @@ export function bindScan(root, { onResult } = {}) {
       drop.classList.add('has'); drop.innerHTML = `<img src="${st.previewUrl}" alt="صورة الفاتورة" data-zoom>`;
       st.busy = true;
       setStatus('<span class="spin"></span> جارٍ رفع الصورة…');
-      const hash = await imageHash(blob);
-      const f = await upload('invoice', blob, hash ? `&phash=${hash}` : '');
+      const f = await upload('invoice', blob);
       if (seq !== st.seq) return;
       st.fileId = f.id;
       setStatus('<span class="spin"></span> جارٍ قراءة الفاتورة…');

@@ -160,6 +160,7 @@ async function render() {
     await mod.render(view, { params, query, isCurrent: () => seq === renderSeq });
   } catch (e) {
     if (seq !== renderSeq) return;
+    if (e?.status === 401) return; // session ended (logout / expiry): the login screen takes over
     console.error(e);
     mount(view, html`<div class="empty">${icon('alert')}<div>${e.message || 'تعذر تحميل الصفحة'}</div><div style="margin-top:12px"><button class="btn sm" data-reload>${icon('refresh', 'sm')} إعادة المحاولة</button></div></div>`);
     view.querySelector('[data-reload]').addEventListener('click', () => render());
