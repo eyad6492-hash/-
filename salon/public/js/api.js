@@ -1,5 +1,5 @@
 // Thin API client. The session lives in an HttpOnly cookie; nothing sensitive is kept in JS storage.
-export class ApiError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
+export class ApiError extends Error { constructor(status, message, code, data) { super(message); this.status = status; this.code = code; this.data = data; } }
 
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
@@ -19,7 +19,7 @@ async function send(method, path, { body, bytes, type } = {}) {
   const data = ct.includes('json') ? await res.json().catch(() => ({})) : await res.text();
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth/')) onUnauthorized();
-    throw new ApiError(res.status, (data && data.error) || 'حدث خطأ', data && data.code);
+    throw new ApiError(res.status, (data && data.error) || 'حدث خطأ', data && data.code, data);
   }
   return data;
 }

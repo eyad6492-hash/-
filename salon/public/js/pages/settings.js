@@ -21,6 +21,14 @@ export async function render(view, { isCurrent }) {
       <div class="gf-preview" style="margin-top:10px" data-preview="${l.id}" dir="ltr"></div></div>`) : html`<div class="err-box">لم يُحدد موقع الصالون بعد — لن يتمكن الموظفون من تسجيل الحضور حتى تضيفه.</div>`}
     <button class="btn ${d.locations.length ? '' : 'primary'}" style="margin-top:10px" data-new-loc>${icon('mapPin', 'sm')} إضافة موقع/فرع</button>
 
+    <h3 class="section-title">قراءة الفواتير آلياً (AI)</h3>
+    <div class="card">${d.ocr?.provider === 'anthropic' ? html`
+        <div><span class="badge green">${icon('checkCircle', 'sm')} مفعّلة</span> <span class="muted" style="font-size:13px">عبر Claude — المفتاح محفوظ كسرّ في Cloudflare ولا يظهر في التطبيق</span></div>
+        ${d.ocr.health ? html`<div class="muted" style="font-size:13px;margin-top:8px">آخر فحص: ${d.ocr.health.ok ? html`<b class="ok-t">ناجح</b> (قرأ ${d.ocr.health.total} ر.س في ${Math.round((d.ocr.health.duration_ms || 0) / 100) / 10} ث)` : html`<b class="bad-t">فشل</b> ${d.ocr.health.error || d.ocr.health.status}`} • ${new Date(d.ocr.health.at).toLocaleString('ar-SA-u-nu-latn')}</div>` : ''}
+        <button class="btn sm" type="button" data-ocr-test style="margin-top:10px">${icon('refresh', 'sm')} اختبار القراءة الآن</button>`
+      : html`<div><span class="badge amber">غير مفعّلة</span></div>
+        <p class="muted" style="font-size:13px;line-height:1.9;margin:8px 0 0">يسجّل الحلاقون الفواتير بإدخال المبلغ يدوياً حتى يتم التفعيل. للتفعيل أضف مفتاح Anthropic كسرّ باسم <b class="ltr">ANTHROPIC_API_KEY</b> في Cloudflare: Workers &amp; Pages ← mr-vibe-salon ← Settings ← Variables and Secrets.</p>`}</div>
+
     <form id="st">
     <h3 class="section-title">بيانات الصالون</h3>
     <div class="card form-grid two">
@@ -59,6 +67,11 @@ export async function render(view, { isCurrent }) {
     }
   }).catch(() => {});
 
+  view.querySelector('[data-ocr-test]')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true; e.currentTarget.textContent = 'جارٍ الاختبار…';
+    try { const r = await post('/api/ocr/selftest'); toast(r.health?.ok ? `نجح الاختبار — قرأ ${r.health.total} ر.س` : `فشل الاختبار: ${r.health?.error || r.health?.status}`, r.health?.ok ? 'ok' : 'err'); refresh(); }
+    catch (err) { toast(err.message, 'err'); refresh(); }
+  });
   view.querySelector('#st').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target); const b = {};

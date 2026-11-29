@@ -4,6 +4,8 @@ import { putFile, readFileBytes, claimFile, deleteFile, migrateD1ToR2, LIMITS } 
 import { rateFor } from './employees.js';
 import { splitAmount, round2, INVOICE_STATUS, countedStatuses, priceLines, INVOICE_PAY_METHODS, INVOICE_TYPES } from '../../public/js/shared.js';
 import { commissionsFor, lowStockAlert } from './catalog.js';
+import { readReceipt, ocrProvider } from '../lib/ocr.js';
+import { findDuplicates, publicDup } from '../lib/duplicates.js';
 
 
 // ---------- itemised invoices (services / products) ----------
@@ -123,6 +125,33 @@ async function totalsFor(ctx, where, args) {
 }
 
 
+// ---------- invoice photo reading + duplicate check (shared by both invoice flows) ----------
+/**
+ * Validates scan/duplicate inputs for a new invoice. Returns fields to store on the invoice and the
+ * statements linking the scan. Throws 409 possible_duplicate until the barber confirms.
+ */
+async function ocrAndDuplicates(ctx, b, { fileIds, amount }) {
+  const db = ctx.env.DB;
+  let scan = null;
+  if (b.scan_id) {
+    scan = await db.prepare('SELECT * FROM invoice_scans WHERE id = ? AND user_id = ?').bind(String(b.scan_id), ctx.user.id).first();
+    if (!scan || scan.invoice_id || !fileIds.includes(scan.file_id)) throw bad('بيانات القراءة لا تخص صورة هذه الفاتورة — أعد التصوير');
+  }
+  const f = await db.prepare('SELECT * FROM files WHERE id = ?').bind(fileIds[0]).first();
+  const dups = await findDuplicates(ctx, { f, scan: scan ? { total: scan.total, receipt_date: scan.receipt_date, receipt_time: scan.receipt_time, receipt_number: scan.receipt_number } : null, userId: ctx.user.id });
+  const isMgr = ctx.user.role !== 'barber';
+  if (dups.length && !b.confirm_duplicate) {
+    throw Object.assign(new HttpError(409, 'قد تكون هذه الفاتورة مسجلة مسبقاً، هل تريد المتابعة؟', 'possible_duplicate'), { extra: { duplicates: dups.map((d) => publicDup(d, isMgr)) } });
+  }
+  const amount_source = !scan || scan.total === null ? 'manual' : Math.abs(scan.total - amount) < 0.005 ? 'ocr' : 'ocr_edited';
+  return {
+    fields: { ocr_scan_id: scan?.id ?? null, amount_source, duplicate_flags: dups.length ? JSON.stringify(dups.map((d) => ({ reason: d.reason, strength: d.strength, invoice_id: d.invoice_id, number: d.number }))) : null },
+    link: (invoiceId) => (scan ? [db.prepare('UPDATE invoice_scans SET invoice_id = ? WHERE id = ? AND invoice_id IS NULL').bind(invoiceId, scan.id)] : []),
+    dups,
+  };
+}
+
+
 async function createItemised(ctx, b) {
   const type = oneOf(b.invoice_type, ['service', 'product'], null);
   if (!type) throw bad('اختر نوع الفاتورة: خدمات حلاقة أو مبيعات منتجات');
@@ -136,6 +165,7 @@ async function createItemised(ctx, b) {
   await assertOpen(ctx, ctx.user.id, date, null);
   const { priced, catalog } = await buildLines(ctx, ctx.user.id, type, qtyMap);
   if (!(priced.amount > 0)) throw bad('إجمالي الفاتورة صفر');
+  const ocr = await ocrAndDuplicates(ctx, b, { fileIds: images, amount: priced.amount });
   const db = ctx.env.DB;
   const id = newId('inv_'), now = nowISO();
   const stock = await applyStock(ctx, priced.lines.map((l) => ({ item: catalog[l.item_id], change: -l.quantity })), { invoiceId: id, reason: 'sale' });
@@ -149,12 +179,14 @@ async function createItemised(ctx, b) {
       barber_rate: br, shop_rate: round2(100 - br), barber_share: priced.barber_share, shop_share: priced.shop_share,
       status, created_at: now, updated_at: now,
       invoice_type: type, commission_mode: 'per_item', payment_method: payment, items_count: priced.items_count,
+      ...ocr.fields,
     };
     const keys = Object.keys(row);
     const reviewers = await managersWith(ctx, 'invoices.review');
     await db.batch([
       db.prepare(`INSERT INTO invoices (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...keys.map((k) => row[k])),
       ...priced.lines.map((l) => lineStmt(db, id, l, now)),
+      ...ocr.link(id),
       ...images.flatMap((fid) => [
         db.prepare('INSERT INTO invoice_images (id, invoice_id, file_id, created_at) VALUES (?,?,?,?)').bind(newId('ii_'), id, fid, now),
         db.prepare('UPDATE files SET attached = 1 WHERE id = ? AND attached = 0').bind(fid),
@@ -162,7 +194,7 @@ async function createItemised(ctx, b) {
       ...stock.stmts,
       ...(await lowStockAlert(ctx, stock.after)),
       auditStmt(ctx, 'تسجيل فاتورة', { entity: 'invoice', entity_id: id, subject: ctx.user.id, after: { ...row, lines: priced.lines } }),
-      ...notifyStmts(ctx, reviewers, { type: 'invoice', title: `فاتورة ${INVOICE_TYPES[type]} #${num} — ${ctx.user.full_name}`, body: `${priced.amount} ${ctx.settings.currency_symbol} • ${row.service_type}`, link: `#/invoices/${id}` }),
+      ...notifyStmts(ctx, reviewers, { type: 'invoice', title: `${ocr.dups.length ? '⚠️ احتمال تكرار — ' : ''}فاتورة ${INVOICE_TYPES[type]} #${num} — ${ctx.user.full_name}`, body: `${priced.amount} ${ctx.settings.currency_symbol} • ${row.service_type}`, link: `#/invoices/${id}` }),
     ]);
     return json({ invoice: { ...row, lines: priced.lines } });
   } catch (e) { await stock.revert(); throw e; }
@@ -187,7 +219,7 @@ export const invoiceRoutes = {
     const len = Number(ctx.req.headers.get('content-length') || 0);
     if (len > (LIMITS[kind] || 0)) throw new HttpError(413, 'حجم الملف أكبر من المسموح');
     const bytes = new Uint8Array(await ctx.req.arrayBuffer());
-    const f = await putFile(ctx, { kind, ownerUserId: owner, bytes, visible });
+    const f = await putFile(ctx, { kind, ownerUserId: owner, bytes, visible, phash: q.get('phash') });
     return json(f);
   },
 
@@ -236,6 +268,47 @@ export const invoiceRoutes = {
     return json(r);
   },
 
+
+  // Read an uploaded invoice photo (AI) + check for possible duplicates. Suggestion only — nothing is saved as an invoice.
+  'POST /api/invoices/scan': async (ctx) => {
+    const b = await readJson(ctx.req);
+    const f = await ctx.env.DB.prepare("SELECT * FROM files WHERE id = ? AND kind = 'invoice'").bind(String(b.file_id || '')).first();
+    if (!f || f.created_by !== ctx.user.id || f.attached) throw bad('ارفع صورة الفاتورة أولاً');
+    const limit = Number(ctx.settings.ocr_daily_limit) || 300;
+    const used = (await ctx.env.DB.prepare('SELECT COUNT(*) AS n FROM invoice_scans WHERE user_id = ? AND created_at > ?').bind(ctx.user.id, new Date(ctx.nowMs - 864e5).toISOString()).first()).n;
+    let r;
+    if (used >= limit) r = { status: 'unavailable', provider: ocrProvider(ctx.env), model: null, error: 'daily limit', duration_ms: 0 };
+    else {
+      const existing = await ctx.env.DB.prepare('SELECT * FROM invoice_scans WHERE file_id = ? ORDER BY created_at DESC LIMIT 1').bind(f.id).first();
+      if (existing) r = { reuse: existing };
+      else r = await readReceipt(ctx.env, await readFileBytes(ctx, f), f.mime);
+    }
+    let row = r.reuse;
+    if (!row) {
+      const d = r.data || {};
+      row = {
+        id: newId('sc_'), file_id: f.id, user_id: ctx.user.id, provider: r.provider, model: r.model || null, status: r.status, error: r.error || null,
+        is_receipt: d.is_receipt === undefined ? null : d.is_receipt ? 1 : 0, total: d.total ?? null, total_confidence: d.total_confidence ?? null, currency: d.currency ?? null,
+        receipt_date: d.receipt_date ?? null, receipt_time: d.receipt_time ?? null, receipt_number: d.receipt_number ?? null, merchant: d.merchant ?? null,
+        items_json: JSON.stringify(d.items || []), amounts_json: JSON.stringify(d.amounts_seen || []), raw_json: r.raw ? JSON.stringify(r.raw).slice(0, 20000) : null,
+        duration_ms: r.duration_ms ?? null, created_at: nowISO(),
+      };
+      const keys = Object.keys(row);
+      await ctx.env.DB.prepare(`INSERT INTO invoice_scans (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...keys.map((k) => row[k])).run();
+    }
+    const dups = await findDuplicates(ctx, { f, scan: row, userId: ctx.user.id });
+    // Only a clearly printed, high-confidence total is offered as a pre-filled amount; anything else must be typed/confirmed.
+    const prefill = row.status === 'ok' && row.total_confidence === 'high' && row.total ? row.total : null;
+    return json({
+      scan_id: row.id, status: row.status, enabled: row.provider !== 'none', prefill_amount: prefill,
+      extracted: {
+        total: row.total, total_confidence: row.total_confidence, currency: row.currency, receipt_date: row.receipt_date, receipt_time: row.receipt_time,
+        receipt_number: row.receipt_number, merchant: row.merchant, items: JSON.parse(row.items_json || '[]'), amounts: JSON.parse(row.amounts_json || '[]'),
+      },
+      duplicates: dups.map((d) => publicDup(d, ctx.user.role !== 'barber')),
+    });
+  },
+
   // ---------- barber: register an invoice (image mandatory) ----------
   'POST /api/invoices': async (ctx) => {
     const p = await ctx.env.DB.prepare('SELECT works_shifts, status FROM employee_profiles WHERE user_id = ?').bind(ctx.user.id).first();
@@ -254,6 +327,7 @@ export const invoiceRoutes = {
     for (const fid of images) await claimFile(ctx, fid, { kind: 'invoice', ownerUserId: ctx.user.id });
     const date = ctx.today;
     await assertOpen(ctx, ctx.user.id, date, null);
+    const ocr = await ocrAndDuplicates(ctx, b, { fileIds: images, amount });
     const rate = await rateFor(ctx.env.DB, ctx.user.id, date);
     if (!rate) throw bad('لم تحدد الإدارة نسبتك بعد');
     const split = splitAmount(amount, rate.barber_rate);
@@ -266,6 +340,7 @@ export const invoiceRoutes = {
       service_type: str(b.service_type, 80), service_count: intOrNull(b.service_count), notes: str(b.notes, 500),
       barber_rate: rate.barber_rate, shop_rate: rate.shop_rate, ...split, status, created_at: now, updated_at: now,
       invoice_type: 'service', commission_mode: 'barber_rate', payment_method: INVOICE_PAY_METHODS.includes(b.payment_method) ? b.payment_method : null,
+      ...ocr.fields,
     };
     if (row.service_count !== null && (row.service_count < 1 || row.service_count > 50)) throw bad('عدد الخدمات غير منطقي');
     const keys = Object.keys(row);
@@ -276,8 +351,9 @@ export const invoiceRoutes = {
         db.prepare('INSERT INTO invoice_images (id, invoice_id, file_id, created_at) VALUES (?,?,?,?)').bind(newId('ii_'), id, fid, now),
         db.prepare('UPDATE files SET attached = 1 WHERE id = ? AND attached = 0').bind(fid),
       ]),
+      ...ocr.link(id),
       auditStmt(ctx, 'تسجيل فاتورة', { entity: 'invoice', entity_id: id, subject: ctx.user.id, after: row }),
-      ...notifyStmts(ctx, reviewers, { type: 'invoice', title: `فاتورة جديدة #${num} — ${ctx.user.full_name}`, body: `${amount} ${ctx.settings.currency_symbol}`, link: `#/invoices/${id}` }),
+      ...notifyStmts(ctx, reviewers, { type: 'invoice', title: `${ocr.dups.length ? '⚠️ احتمال تكرار — ' : ''}فاتورة جديدة #${num} — ${ctx.user.full_name}`, body: `${amount} ${ctx.settings.currency_symbol}`, link: `#/invoices/${id}` }),
     ]);
     return json({ invoice: row });
   },
@@ -299,6 +375,11 @@ export const invoiceRoutes = {
     const inv = await getInvoice(ctx, ctx.params.id);
     await attachImages(ctx, [inv]);
     inv.lines = await invoiceLines(ctx, inv.id);
+    if (inv.ocr_scan_id) {
+      const sc = await ctx.env.DB.prepare('SELECT * FROM invoice_scans WHERE id = ?').bind(inv.ocr_scan_id).first();
+      if (sc) { inv.scan = { ...sc, items: JSON.parse(sc.items_json || '[]'), amounts: JSON.parse(sc.amounts_json || '[]') }; if (!canSeeAll(ctx)) delete inv.scan.raw_json; delete inv.scan.items_json; delete inv.scan.amounts_json; }
+    }
+    if (inv.duplicate_flags) { inv.duplicates = JSON.parse(inv.duplicate_flags); if (!canSeeAll(ctx)) inv.duplicates = inv.duplicates.map((d) => ({ reason: d.reason, strength: d.strength })); }
     const { results } = await ctx.env.DB.prepare("SELECT action, user_name, created_at, reason, after_json FROM audit_logs WHERE entity = 'invoice' AND entity_id = ? ORDER BY created_at").bind(inv.id).all();
     return json({ invoice: inv, history: results, counted: countedStatuses(ctx.settings.invoice_count_mode).includes(inv.status) });
   },
@@ -324,8 +405,8 @@ export const invoiceRoutes = {
       stock = await applyStock(ctx, lines.filter((l) => cat[l.item_id]).map((l) => ({ item: cat[l.item_id], change: toReject ? l.quantity : -l.quantity })), { invoiceId: inv.id, reason: toReject ? 'return' : 'sale' });
     }
     try { await db.batch([
-      db.prepare('UPDATE invoices SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ?, edit_request = CASE WHEN ? THEN NULL ELSE edit_request END, updated_at = ? WHERE id = ?')
-        .bind(status, note, ctx.user.id, now, status === 'needs_edit' || status === 'approved' || status === 'rejected' ? 1 : 0, now, inv.id),
+      db.prepare('UPDATE invoices SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ?, approved_at = CASE WHEN ? THEN ? ELSE NULL END, edit_request = CASE WHEN ? THEN NULL ELSE edit_request END, updated_at = ? WHERE id = ?')
+        .bind(status, note, ctx.user.id, now, status === 'approved' ? 1 : 0, now, status === 'needs_edit' || status === 'approved' || status === 'rejected' ? 1 : 0, now, inv.id),
       auditStmt(ctx, `${label} فاتورة`, { entity: 'invoice', entity_id: inv.id, subject: inv.user_id, before: { status: inv.status, review_note: inv.review_note }, after: { status, review_note: note }, reason: overridden ? `بعد الإغلاق: ${b.reason}` : null }),
       ...notifyStmts(ctx, [inv.user_id], {
         type: 'invoice_review', title: `فاتورتك #${inv.number}: ${INVOICE_STATUS[status]}`, body: note || null, link: `#/invoices/${inv.id}`,

@@ -41,9 +41,24 @@ export async function render(view, { params, isCurrent }) {
             ${i.commission_mode === 'per_item' ? '' : html`<dt>نوع الخدمة</dt><dd>${i.service_type || '—'}</dd><dt>عدد الخدمات</dt><dd class="num">${i.service_count ?? '—'}</dd>`}
             <dt>ملاحظات</dt><dd style="white-space:pre-wrap">${i.notes || '—'}</dd>
             ${i.review_note ? html`<dt>ملاحظة المراجعة</dt><dd class="warn-t">${i.review_note}</dd>` : ''}
+            <dt>وقت التسجيل</dt><dd>${dateTime(i.created_at)}</dd>
+            ${i.approved_at ? html`<dt>وقت الاعتماد</dt><dd>${dateTime(i.approved_at)}</dd>` : ''}
             ${i.reviewer_name ? html`<dt>راجعها</dt><dd>${i.reviewer_name} • ${dateTime(i.reviewed_at)}</dd>` : ''}
           </dl>
         </div>
+        ${i.duplicates?.length ? html`<div class="card" style="border-color:rgba(248,113,113,.4)"><h3 class="bad-t">${icon('alert', 'sm')} احتمال تكرار — أكّد الحلاق المتابعة</h3>
+          <ul style="margin:0;padding-inline-start:18px">${i.duplicates.map((d) => html`<li>${d.reason}${d.invoice_id ? html` — <a class="gold" href="#/invoices/${d.invoice_id}">فاتورة #${d.number}</a>` : ''}</li>`)}</ul></div>` : ''}
+        ${i.scan ? html`<div class="card"><h3>${icon('sparkles', 'sm')} القراءة الآلية للفاتورة</h3>
+          <dl class="kv">
+            <dt>مصدر المبلغ</dt><dd>${{ ocr: html`<span class="badge green">مقروء آلياً وأكده الحلاق</span>`, ocr_edited: html`<span class="badge amber">عدّله الحلاق بعد القراءة</span>`, manual: html`<span class="badge">إدخال يدوي</span>` }[i.amount_source] || '—'}</dd>
+            <dt>حالة القراءة</dt><dd>${{ ok: 'تمت', unreadable: 'لم يُقرأ المبلغ بوضوح', failed: 'تعذرت', unavailable: 'غير مفعّلة' }[i.scan.status] || i.scan.status}</dd>
+            ${i.scan.total !== null ? html`<dt>المبلغ المقروء</dt><dd><b class="num">${n(i.scan.total)}</b> ${i.scan.currency || ''} <small class="muted">(${i.scan.total_confidence === 'high' ? 'واضح' : 'غير مؤكد'})</small>${i.scan.total !== null && Math.abs(i.scan.total - i.amount) >= 0.01 ? html` <span class="badge amber">يختلف عن المسجل</span>` : ''}</dd>` : ''}
+            ${i.scan.receipt_number ? html`<dt>رقم الفاتورة المطبوع</dt><dd class="num">${i.scan.receipt_number}</dd>` : ''}
+            ${i.scan.receipt_date || i.scan.receipt_time ? html`<dt>التاريخ/الوقت المطبوع</dt><dd class="num">${i.scan.receipt_date || ''} ${i.scan.receipt_time || ''}</dd>` : ''}
+            ${i.scan.items?.length ? html`<dt>البنود المقروءة</dt><dd style="white-space:normal">${i.scan.items.map((x) => `${x.name}${x.amount ? ' ' + n(x.amount) : ''}`).join('، ')}</dd>` : ''}
+            <dt>وقت القراءة</dt><dd>${dateTime(i.scan.created_at)} <small class="muted">${i.scan.model || ''}</small></dd>
+          </dl>
+          ${i.scan.raw_json ? html`<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">البيانات الأصلية المستخرجة</summary><pre class="ltr" style="white-space:pre-wrap;font-size:11.5px;background:#000;padding:10px;border-radius:10px;text-align:left;max-height:240px;overflow:auto">${JSON.stringify(JSON.parse(i.scan.raw_json), null, 2)}</pre></details>` : ''}</div>` : ''}
         ${i.edit_request ? html`<div class="card" style="border-color:rgba(251,191,36,.35)"><h3 class="warn-t">${icon('alert', 'sm')} طلب تعديل من الحلاق</h3><p style="margin:0">${i.edit_request}</p><small class="muted">${dateTime(i.edit_requested_at)}</small></div>` : ''}
         <div class="card"><h3>صورة الفاتورة</h3><div class="gallery">${i.images.map((f) => html`<img src="/api/files/${f}" data-zoom alt="صورة الفاتورة">`)}</div></div>
         <div class="card" style="margin-top:12px"><div style="display:flex;gap:8px;flex-wrap:wrap" id="acts"></div></div>

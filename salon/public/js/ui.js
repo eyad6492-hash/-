@@ -100,7 +100,7 @@ export function sheet({ title, body, foot, onMount, wide }) {
 
 export function confirmBox(message, { ok = 'تأكيد', danger = false, title = 'تأكيد الإجراء' } = {}) {
   return sheet({
-    title, body: html`<p style="margin:4px 0 8px;line-height:1.8">${message}</p>`,
+    title, body: html`<p style="margin:4px 0 8px;line-height:1.8;white-space:pre-line">${message}</p>`,
     foot: html`<button class="btn ghost" data-close>إلغاء</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${ok}</button>`,
     onMount: (el, close) => el.querySelector('[data-ok]').addEventListener('click', () => close(true)),
   }).then((v) => !!v);

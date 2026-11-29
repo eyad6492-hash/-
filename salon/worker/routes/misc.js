@@ -3,6 +3,9 @@ import { auditStmt, need, needAny, notifyStmts, managersWith, SETTINGS_DEFAULTS,
 import { attendanceFor, invoiceTotals, paymentTotals, duesFor, staffList, countedClause } from '../lib/data.js';
 import { round2, diffDays, minutesLabel, eachDay, polygonError, polygonCentroid, haversine } from '../../public/js/shared.js';
 import { cleanupOrphans, storageHealth } from '../lib/files.js';
+import { ocrSelfTest, ocrProvider } from '../lib/ocr.js';
+import { FILES as STATIC_FILES } from '../static.gen.js';
+const sampleReceipt = () => new Uint8Array(STATIC_FILES['/img/ocr-selftest.png'][0]);
 
 // ======================= Leaves =======================
 const leaveRoutes = {
@@ -223,7 +226,7 @@ const settingsRoutes = {
     const pub = { salon_name: ctx.settings.salon_name, salon_name_ar: ctx.settings.salon_name_ar, currency_symbol: ctx.settings.currency_symbol, invoice_count_mode: ctx.settings.invoice_count_mode, tz_offset_minutes: ctx.settings.tz_offset_minutes, day_start_hour: ctx.settings.day_start_hour };
     if (!ctx.perms.has('settings.manage')) return json({ settings: pub });
     const { results } = await ctx.env.DB.prepare('SELECT * FROM location_settings ORDER BY created_at').all();
-    return json({ settings: ctx.settings, locations: results, storage: ctx.env.FILES ? 'r2' : 'd1' });
+    return json({ settings: ctx.settings, locations: results, storage: ctx.env.FILES ? 'r2' : 'd1', ocr: { provider: ocrProvider(ctx.env), health: ctx.settings.ocr_health || null } });
   },
   'PUT /api/settings': async (ctx) => {
     need(ctx, 'settings.manage');
@@ -237,6 +240,11 @@ const settingsRoutes = {
       auditStmt(ctx, 'تعديل الإعدادات', { entity: 'settings', before, after: changes }),
     ]);
     return json({ ok: true });
+  },
+  'POST /api/ocr/selftest': async (ctx) => {
+    need(ctx, 'settings.manage');
+    if (ocrProvider(ctx.env) !== 'anthropic') throw bad('قراءة الفواتير غير مفعّلة — أضف المفتاح ANTHROPIC_API_KEY في إعدادات Cloudflare');
+    return json({ health: await ocrSelfTest(ctx.env, sampleReceipt(), { force: true }) });
   },
   'POST /api/locations': async (ctx) => {
     need(ctx, 'settings.manage');
@@ -290,6 +298,7 @@ export async function runScheduled(env, nowMs = Date.now()) {
   // housekeeping runs even when no employee works shifts yet
   await storageHealth(env).catch((e) => console.error('storage health', e.message));
   await cleanupOrphans(ctx, 24).catch((e) => console.error('orphan cleanup', e.message));
+  await ocrSelfTest(env, sampleReceipt()).catch((e) => console.error('ocr self-test', e.message));
   const staff = await staffList(ctx);
   if (!staff.length) return 0;
   const att = await attendanceFor(ctx, staff.map((s) => s.id), ctx.today, ctx.today);

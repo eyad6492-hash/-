@@ -72,7 +72,7 @@ export default {
       if (url.pathname.startsWith('/api/')) return withHeaders(await handleApi(req, env));
       return withHeaders(serveStatic(req));
     } catch (e) {
-      if (e instanceof HttpError) return withHeaders(json({ error: e.message, code: e.code }, e.status));
+      if (e instanceof HttpError) return withHeaders(json({ error: e.message, code: e.code, ...(e.extra || {}) }, e.status));
       const msg = String(e?.message || e);
       if (/UNIQUE constraint failed: (invoice_images|payment_proofs)\.file_id/.test(msg)) return withHeaders(json({ error: 'تم حفظ هذه العملية مسبقاً', code: 'duplicate' }, 409));
       console.error('Unhandled error:', e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : msg);

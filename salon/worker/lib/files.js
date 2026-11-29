@@ -22,7 +22,7 @@ function sniff(bytes) {
   return null;
 }
 
-export async function putFile(ctx, { kind, ownerUserId, bytes, visible = 1 }) {
+export async function putFile(ctx, { kind, ownerUserId, bytes, visible = 1, phash = null }) {
   if (!(kind in LIMITS)) throw bad('نوع ملف غير معروف');
   if (!bytes?.length) throw bad('الملف فارغ');
   if (bytes.length > LIMITS[kind]) throw new HttpError(413, 'حجم الملف أكبر من المسموح');
@@ -42,8 +42,8 @@ export async function putFile(ctx, { kind, ownerUserId, bytes, visible = 1 }) {
       sha256: hash,
     });
   }
-  const stmts = [db.prepare('INSERT INTO files (id, kind, owner_user_id, visible_to_owner, mime, size, storage, storage_key, sha256, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(id, kind, ownerUserId, visible ? 1 : 0, mime, bytes.length, storage, key, hash, ctx.user?.id ?? null, now)];
+  const stmts = [db.prepare('INSERT INTO files (id, kind, owner_user_id, visible_to_owner, mime, size, storage, storage_key, sha256, phash, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(id, kind, ownerUserId, visible ? 1 : 0, mime, bytes.length, storage, key, hash, /^[0-9a-f]{16}$/.test(phash || '') ? phash : null, ctx.user?.id ?? null, now)];
   if (storage === 'd1') {
     for (let i = 0, k = 0; i < bytes.length; i += CHUNK, k++) {
       stmts.push(db.prepare('INSERT INTO file_chunks (file_id, idx, data) VALUES (?,?,?)').bind(id, k, bytes.subarray(i, i + CHUNK)));

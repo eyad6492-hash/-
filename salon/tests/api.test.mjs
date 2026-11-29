@@ -362,6 +362,95 @@ async function main() {
     assert.equal(l.shape, 'circle'); assert.equal(l.polygon_json, null);
   });
 
+  console.log('\nقراءة الفواتير آلياً ومنع التكرار وعدد غير محدود');
+  const D8 = '2026-12-08';
+  const receipt = (marker) => { const b = jpeg(); b.set(new TextEncoder().encode(marker + ';'), 20); return b; };
+  const upR = async (cl, marker) => ok(await cl('POST', '/api/files?kind=invoice', undefined, { bytes: receipt(marker) }), 'up').id;
+  let ocrInv;
+  await test('قراءة الفاتورة: المبلغ والتاريخ والوقت والرقم + تعبئة المبلغ الواضح', async () => {
+    NOW = T(D8, '15:45');
+    const fid = await upR(barberA, 'TOTAL=85.5;NO=A7781;DATE=2026-12-08;TIME=15:40');
+    const sc = ok(await barberA('POST', '/api/invoices/scan', { file_id: fid }), 'scan');
+    assert.equal(sc.status, 'ok'); assert.equal(sc.prefill_amount, 85.5);
+    assert.equal(sc.extracted.receipt_number, 'A7781'); assert.equal(sc.extracted.receipt_date, D8); assert.equal(sc.extracted.receipt_time, '15:40');
+    assert.equal(sc.duplicates.length, 0);
+    const d = ok(await barberA('POST', '/api/invoices', { amount: 85.5, image_file_id: fid, scan_id: sc.scan_id }), 'save');
+    ocrInv = d.invoice.id;
+    assert.equal(d.invoice.amount_source, 'ocr'); assert.equal(d.invoice.barber_share, 51.3); assert.equal(d.invoice.shop_share, 34.2);
+    assert.notEqual(d.invoice.created_at.slice(11, 16), '15:40', 'printed time never replaces the real registration time');
+  });
+  await test('قراءة غير واضحة: لا تعبئة تلقائية ويُدخل المبلغ يدوياً', async () => {
+    const fid = await upR(barberA, 'NOTHING');
+    const sc = ok(await barberA('POST', '/api/invoices/scan', { file_id: fid }), 'scan');
+    assert.equal(sc.status, 'unreadable'); assert.equal(sc.prefill_amount, null);
+    const d = ok(await barberA('POST', '/api/invoices', { amount: 40, image_file_id: fid, scan_id: sc.scan_id }), 'save');
+    assert.equal(d.invoice.amount_source, 'manual');
+  });
+  await test('قراءة غير مؤكدة لا تُعبأ، وتعديل الحلاق يُوثّق', async () => {
+    const fid = await upR(barberA, 'TOTAL=70;CONF=low');
+    const sc = ok(await barberA('POST', '/api/invoices/scan', { file_id: fid }), 'scan');
+    assert.equal(sc.extracted.total, 70); assert.equal(sc.prefill_amount, null);
+    const d = ok(await barberA('POST', '/api/invoices', { amount: 75, image_file_id: fid, scan_id: sc.scan_id }), 'save');
+    assert.equal(d.invoice.amount_source, 'ocr_edited'); assert.equal(d.invoice.amount, 75);
+  });
+  await test('اكتشاف فاتورة مكررة (نفس الرقم المطبوع) مع تنبيه قابل للتأكيد', async () => {
+    const fid = await upR(barberA, 'TOTAL=85.5;NO=A7781;DATE=2026-12-08;TIME=15:40');
+    const sc = ok(await barberA('POST', '/api/invoices/scan', { file_id: fid }), 'scan');
+    assert.ok(sc.duplicates.length >= 1); assert.ok(sc.duplicates.some((x) => x.number));
+    const r = await barberA('POST', '/api/invoices', { amount: 85.5, image_file_id: fid, scan_id: sc.scan_id });
+    assert.equal(r.status, 409); assert.equal(r.data.code, 'possible_duplicate'); assert.match(r.data.error, /قد تكون هذه الفاتورة مسجلة مسبقاً، هل تريد المتابعة؟/);
+    const d = ok(await barberA('POST', '/api/invoices', { amount: 85.5, image_file_id: fid, scan_id: sc.scan_id, confirm_duplicate: true }), 'confirmed');
+    const g = ok(await admin('GET', `/api/invoices/${d.invoice.id}`), 'detail');
+    assert.ok(g.invoice.duplicates.some((x) => x.invoice_id === ocrInv)); assert.equal(g.invoice.scan.receipt_number, 'A7781'); assert.ok(g.invoice.scan.raw_json);
+  });
+  await test('نفس الصورة المحفوظة مسبقاً تُكتشف حتى بدون قراءة', async () => {
+    const bytes = receipt('X=1');
+    const f1 = ok(await barberA('POST', '/api/files?kind=invoice&phash=0f0f0f0f0f0f0f0f', undefined, { bytes }), 'u1').id;
+    ok(await barberA('POST', '/api/invoices', { amount: 33, image_file_id: f1 }), 's1');
+    const f2 = ok(await barberA('POST', '/api/files?kind=invoice&phash=0f0f0f0f0f0f0f0e', undefined, { bytes }), 'u2').id;
+    const r = await barberA('POST', '/api/invoices', { amount: 33, image_file_id: f2 });
+    assert.equal(r.status, 409); assert.ok(r.data.duplicates.some((x) => /نفس صورة/.test(x.reason)));
+  });
+  await test('الحلاق لا يرى تفاصيل فواتير غيره في تنبيه التكرار ولا يقرأ صور غيره', async () => {
+    const fid = await upR(barberB, 'TOTAL=85.5;NO=A7781');
+    const sc = ok(await barberB('POST', '/api/invoices/scan', { file_id: fid }), 'scan');
+    assert.ok(sc.duplicates.length && sc.duplicates.every((x) => !x.number && !x.invoice_id && /موظف آخر/.test(x.reason)));
+    assert.equal((await barberA('POST', '/api/invoices/scan', { file_id: fid })).status, 400);
+    const other = ok(await barberA('POST', '/api/invoices/scan', { file_id: await upR(barberA, 'TOTAL=10') }), 's');
+    assert.equal((await barberB('POST', '/api/invoices', { amount: 10, image_file_id: fid, scan_id: other.scan_id })).status, 400);
+  });
+  await test('الحلاق ب لا يستطيع فتح فاتورة الحلاق أ', async () => { assert.equal((await barberB('GET', `/api/invoices/${ocrInv}`)).status, 404); });
+  await test('30 فاتورة متتالية لنفس الحلاق في نفس اليوم: كلها تُحفظ وتُحتسب', async () => {
+    const before = ok(await admin('GET', `/api/reports/summary?from=${D8}&to=${D8}&user_id=${aId}`), 'b').totals;
+    const duesBefore = ok(await barberA('GET', '/api/me/dues'), 'd').dues.total;
+    let sum = 0, share = 0;
+    for (let k = 0; k < 30; k++) {
+      NOW = T(D8, '16:00') + k * 60e3;
+      const amount = 20 + k;
+      const fid = await upR(barberA, `TOTAL=${amount};NO=SEQ${k}`);
+      const sc = ok(await barberA('POST', '/api/invoices/scan', { file_id: fid }), 'scan' + k);
+      assert.equal(sc.prefill_amount, amount);
+      const d = ok(await barberA('POST', '/api/invoices', { amount: sc.prefill_amount, image_file_id: fid, scan_id: sc.scan_id }), 'inv' + k);
+      assert.equal(d.invoice.barber_share, Math.round(amount * 0.6 * 100) / 100);
+      sum += amount; share += d.invoice.barber_share;
+    }
+    const after = ok(await admin('GET', `/api/reports/summary?from=${D8}&to=${D8}&user_id=${aId}`), 'a').totals;
+    assert.equal(after.count - before.count, 30); assert.equal(Math.round((after.sales - before.sales) * 100) / 100, sum);
+    assert.equal(Math.round((after.barber - before.barber) * 100) / 100, Math.round(share * 100) / 100);
+    assert.equal(Math.round((after.shop - before.shop) * 100) / 100, Math.round((sum - share) * 100) / 100);
+    const duesAfter = ok(await barberA('GET', '/api/me/dues'), 'd2').dues.total;
+    assert.equal(Math.round((duesAfter.remaining - duesBefore.remaining) * 100) / 100, Math.round(share * 100) / 100);
+    const mine = ok(await barberA('GET', `/api/me/invoices?from=${D8}&to=${D8}`), 'mine');
+    assert.ok(mine.items.length >= 35); assert.ok(mine.items.every((i) => i.user_id === aId));
+    NOW = T(D8, '23:00');
+    const dash = ok(await admin('GET', '/api/dashboard'), 'dash');
+    assert.ok(dash.today_totals.count >= 35);
+  });
+  await test('وقت الاعتماد يُسجل', async () => {
+    ok(await admin('POST', `/api/invoices/${ocrInv}/review`, { status: 'approved' }), 'ap');
+    assert.ok(ok(await admin('GET', `/api/invoices/${ocrInv}`), 'g').invoice.approved_at);
+  });
+
   console.log('\nأنواع الفواتير والعمولات لكل خدمة ومنتج');
   const C = {}; let svcInv, prodInv;
   const upImg = async (cl) => ok(await cl('POST', '/api/files?kind=invoice', undefined, { bytes: jpeg() }), 'img').id;

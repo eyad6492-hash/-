@@ -1,5 +1,5 @@
 // Building blocks shared by several pages.
-import { html, raw, icon, money, n, date, dateShort, dateTime, clock, dayLabel, badge, toast, formSheet, field, inp, ta, sheet, empty, esc } from '../ui.js';
+import { html, raw, icon, money, n, date, dateShort, dateTime, clock, dayLabel, badge, toast, formSheet, field, inp, ta, sheet, empty, esc, confirmBox } from '../ui.js';
 import { get, post, del, upload, qs } from '../api.js';
 import { photoPicker, gpsFix } from '../media.js';
 import { periodRange, minutesLabel, INVOICE_STATUS, round2 } from '../shared.js';
@@ -41,7 +41,7 @@ export function invoiceRow(i, { showName = false } = {}) {
   return html`<a class="row" href="#/invoices/${i.id}">
     ${i.images?.[0] ? html`<img class="thumb" src="/api/files/${i.images[0]}" alt="" loading="lazy">` : html`<span class="thumb" style="display:grid;place-items:center">${icon('receipt')}</span>`}
     <div class="main"><div class="t">${showName ? i.full_name + ' • ' : ''}فاتورة #<span class="num">${i.number}</span> ${typeBadge(i)}</div>
-      <div class="s"><span>${dateShort(i.work_date)} ${clock(i.created_at)}</span>${i.service_type ? html`<span>${i.service_type}</span>` : ''}${i.edit_request ? html`<span class="warn-t">طلب تعديل</span>` : ''}</div></div>
+      <div class="s"><span>${dateShort(i.work_date)} ${clock(i.created_at)}</span>${i.service_type ? html`<span>${i.service_type}</span>` : ''}${i.edit_request ? html`<span class="warn-t">طلب تعديل</span>` : ''}${i.duplicate_flags ? html`<span class="bad-t">⚠ احتمال تكرار</span>` : ''}${i.amount_source === 'ocr_edited' ? html`<span class="warn-t">عُدّل بعد القراءة</span>` : ''}</div></div>
     <div class="end"><b>${money(i.amount)}</b><div style="margin-top:4px">${badge(i.status)}</div></div></a>`;
 }
 
@@ -56,39 +56,66 @@ export async function newInvoiceSheet(onDone) {
   return legacyInvoiceSheet(onDone);
 }
 
-/** Original amount-only invoice sheet. Image is mandatory: camera or gallery, preview, upload, then save. */
-function legacyInvoiceSheet(onDone) {
-  const pp = photoPicker({ label: 'صورة الفاتورة' });
-  return formSheet({
-    title: 'تسجيل فاتورة جديدة', submit: 'حفظ الفاتورة',
-    body: html`
-      ${field('المبلغ (ر.س) *', html`<input name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required class="input-lg" placeholder="0.00">`)}
-      ${pp.markup}
-      <div class="form-grid two">
-        ${field('نوع الخدمة (اختياري)', inp('service_type', '', { ph: 'قص، حلاقة ذقن، صبغة…', attrs: 'list="svc-list"' }))}
-        ${field('عدد الخدمات (اختياري)', inp('service_count', '', { type: 'number', min: 1, step: 1 }))}
-      </div>
-      <datalist id="svc-list"><option value="قص شعر"><option value="حلاقة ذقن"><option value="قص + ذقن"><option value="صبغة"><option value="تنظيف بشرة"><option value="استشوار"></datalist>
-      ${field('ملاحظات', ta('notes', '', 'اختياري', 2))}
-      <div class="hint">يُسجل التاريخ والوقت والحلاق تلقائياً. لا يمكن تعديل الفاتورة بعد الحفظ إلا بطلب تعديل للإدارة.</div>`,
-    onMount: (el) => { pp.bind(el); setTimeout(() => el.querySelector('[name=amount]').focus(), 80); },
-    onSubmit: async (d, el) => {
-      const amount = Number(d.amount);
-      if (!(amount > 0)) throw new Error('أدخل مبلغ الفاتورة');
-      const blob = pp.getBlob();
-      if (!blob) throw new Error('صورة الفاتورة إلزامية — صوّر الفاتورة أولاً');
-      const btn = el.querySelector('[data-submit]'); btn.textContent = 'جارٍ رفع الصورة…';
-      try {
-        const f = await upload('invoice', blob);
-        btn.textContent = 'جارٍ الحفظ…';
-        let r;
-        try { r = await post('/api/invoices', { amount, service_type: d.service_type, service_count: d.service_count, notes: d.notes, image_file_id: f.id }); }
-        catch (e) { if (e.code !== 'duplicate') del(`/api/files/${f.id}`).catch(() => {}); throw e; } // don't keep an unused photo
-        toast(`تم حفظ الفاتورة #${r.invoice.number} — حصتك ${n(r.invoice.barber_share)} ر.س`);
-        onDone?.(r.invoice);
-      } finally { btn.textContent = 'حفظ الفاتورة'; }
+/**
+ * Amount invoice (barber's rate) with automatic photo reading: photo → AI reads the total → barber reviews/edits →
+ * confirm. "حفظ وتسجيل فاتورة أخرى" keeps the sheet open for the next customer (no limit on invoices per day).
+ */
+async function legacyInvoiceSheet(onDone) {
+  const { scanMarkup, bindScan, saveWithDuplicateCheck } = await import('./invoice-scan.js');
+  let savedCount = 0, sc = null;
+  return sheet({
+    title: 'تسجيل فاتورة',
+    body: html`${scanMarkup()}
+      <label class="field" style="margin-top:14px"><span>مبلغ الفاتورة (ر.س) *</span>
+        <input data-amount type="number" inputmode="decimal" step="0.01" min="0.01" class="input-lg" placeholder="0.00"></label>
+      <small class="muted" data-amount-hint></small>
+      <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">تفاصيل إضافية (اختياري)</summary>
+        <div class="form-grid two" style="margin-top:8px">
+          ${field('نوع الخدمة', inp('service_type', '', { ph: 'قص، حلاقة ذقن…', attrs: 'list="svc-list"' }))}
+          ${field('عدد الخدمات', inp('service_count', '', { type: 'number', min: 1, step: 1 }))}
+        </div>
+        <datalist id="svc-list"><option value="قص شعر"><option value="حلاقة ذقن"><option value="قص + ذقن"><option value="صبغة"><option value="تنظيف بشرة"><option value="استشوار"></datalist>
+        ${field('ملاحظات', ta('notes', '', 'اختياري', 2))}
+      </details>
+      <div class="session-count hidden" data-count></div>`,
+    foot: html`<button class="btn ghost" type="button" data-again>${icon('plus', 'sm')} حفظ وفاتورة أخرى</button><button class="btn primary" type="button" data-save>${icon('check', 'sm')} تأكيد وحفظ</button>`,
+    onMount: (el, close) => {
+      const amountEl = el.querySelector('[data-amount]'), hint = el.querySelector('[data-amount-hint]');
+      sc = bindScan(el, {
+        onResult: ({ scan, prefill }) => {
+          if (prefill && !amountEl.value) { amountEl.value = prefill; hint.innerHTML = 'تم إدخال المبلغ المقروء — تأكد منه وعدّله إذا لزم.'; }
+          else if (scan?.extracted?.total && !prefill) hint.innerHTML = `القراءة غير مؤكدة (${n(scan.extracted.total)} ر.س) — <button type="button" class="btn sm" data-use>استخدم هذا المبلغ</button> أو اكتب المبلغ الصحيح.`;
+          else if (!amountEl.value) { hint.textContent = 'أدخل مبلغ الفاتورة يدوياً.'; setTimeout(() => amountEl.focus(), 50); }
+          hint.querySelector('[data-use]')?.addEventListener('click', () => { amountEl.value = scan.extracted.total; hint.textContent = 'تأكد من المبلغ قبل الحفظ.'; });
+        },
+      });
+      const save = async (again, btn) => {
+        const st = sc.state();
+        const amount = Number(amountEl.value);
+        if (st.busy) return toast('انتظر حتى ينتهي رفع وقراءة الصورة', 'err');
+        if (!st.fileId) return toast('صورة الفاتورة إلزامية — صوّر الفاتورة أولاً', 'err');
+        if (!(amount > 0)) { amountEl.focus(); return toast('أدخل مبلغ الفاتورة', 'err'); }
+        const btns = el.querySelectorAll('[data-save],[data-again]'); btns.forEach((b) => { b.disabled = true; });
+        try {
+          const f = el.querySelector.bind(el);
+          const body = { amount, image_file_id: st.fileId, scan_id: st.scan?.scan_id, service_type: f('[name=service_type]').value, service_count: f('[name=service_count]').value || null, notes: f('[name=notes]').value };
+          const r = await saveWithDuplicateCheck((ok) => post('/api/invoices', { ...body, confirm_duplicate: ok }), (m) => confirmBox(m, { ok: 'متابعة التسجيل', title: 'تنبيه تكرار' }));
+          if (!r) return;
+          sc.markSaved(); savedCount++;
+          toast(`تم حفظ الفاتورة #${r.invoice.number} — ${n(r.invoice.amount)} ر.س • حصتك ${n(r.invoice.barber_share)} ر.س`);
+          onDone?.(r.invoice);
+          if (again) {
+            sc.reset(); amountEl.value = ''; hint.textContent = '';
+            el.querySelectorAll('[name=service_type],[name=service_count],[name=notes]').forEach((x) => { x.value = ''; });
+            const c = el.querySelector('[data-count]'); c.textContent = `تم تسجيل ${savedCount} ${savedCount === 1 ? 'فاتورة' : 'فواتير'} — صوّر الفاتورة التالية`; c.classList.remove('hidden');
+          } else close(r.invoice);
+        } catch (e) { toast(e.message, 'err'); }
+        finally { btns.forEach((b) => { b.disabled = false; }); }
+      };
+      el.querySelector('[data-save]').addEventListener('click', (e) => save(false, e.currentTarget));
+      el.querySelector('[data-again]').addEventListener('click', (e) => save(true, e.currentTarget));
     },
-  });
+  }).finally(() => sc?.discard());
 }
 
 /** Check-in / check-out with GPS. */

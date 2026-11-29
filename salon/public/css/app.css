@@ -357,3 +357,16 @@ input[type=date], input[type=time], input[type=datetime-local] { direction: ltr;
 .inv-sum small { display: block; font-size: 11px; } .inv-sum b { font-size: 17px; }
 .sh-foot .inv-sum { flex: none; }
 .lines-tbl td, .lines-tbl th { white-space: normal; }
+
+/* ---------- Invoice photo reading ---------- */
+.scan-status { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.scan-result { margin-top: 10px; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: radial-gradient(120% 140% at 100% 0%, rgba(184,140,70,.12), transparent 60%), var(--surface); display: flex; flex-direction: column; gap: 8px; }
+.scan-result .s { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px 12px; flex-wrap: wrap; }
+.scan-total { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.scan-total b { font-size: 28px; color: var(--gold-2); } .scan-total small { color: var(--muted); }
+.scan-items { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.scan-items div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed var(--line-n); padding-bottom: 4px; }
+[data-dups] { margin-top: 10px; white-space: normal; }
+.spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--gold-2); animation: rot .8s linear infinite; display: inline-block; }
+@keyframes rot { to { transform: rotate(360deg); } }
+.session-count { font-size: 12.5px; color: var(--muted); }

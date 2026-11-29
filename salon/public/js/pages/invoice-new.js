@@ -1,14 +1,14 @@
 // Barber: new invoice in 3 taps — choose the type (services / products), pick items with quantities,
 // prices and the barber's commission are calculated automatically, choose payment, attach the photo, save.
-import { html, icon, n, toast, sheet, esc } from '../ui.js';
+import { html, icon, n, toast, sheet, esc, confirmBox } from '../ui.js';
 import { get, post, del, upload } from '../api.js';
-import { photoPicker } from '../media.js';
+import { scanMarkup, bindScan, saveWithDuplicateCheck } from './invoice-scan.js';
 import { lineCommission, round2, INVOICE_PAY_METHODS, INVOICE_TYPES, commissionLabel } from '../shared.js';
 
 export async function itemisedInvoiceSheet(onDone, { catalog } = {}) {
   const items = catalog || (await get('/api/catalog')).items;
   const services = items.filter((i) => i.kind === 'service'), products = items.filter((i) => i.kind === 'product');
-  const pp = photoPicker({ label: 'صورة الفاتورة' });
+  let sc = null, savedCount = 0;
   const qty = new Map();
   let type = null, payment = INVOICE_PAY_METHODS[0];
 
@@ -28,15 +28,36 @@ export async function itemisedInvoiceSheet(onDone, { catalog } = {}) {
         <div class="list" data-items></div>
         <h4 style="margin:16px 0 8px">طريقة الدفع</h4>
         <div class="chips" style="flex-wrap:wrap" data-pay>${INVOICE_PAY_METHODS.map((m, i) => html`<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-m="${m}">${m}</button>`)}</div>
-        <div style="margin-top:14px">${pp.markup}</div>
+        <h4 style="margin:16px 0 8px">صورة الفاتورة *</h4>${scanMarkup()}
+        <div class="hint hidden" data-ocr-cmp style="margin-top:8px"></div>
+        <div class="session-count hidden" data-count style="margin-top:8px"></div>
         <label class="field" style="margin-top:10px"><span>ملاحظات (اختياري)</span><textarea data-notes rows="2"></textarea></label>
       </div>`,
     foot: html`<div class="inv-sum hidden" data-sum><div><small class="muted">الإجمالي</small><b data-total>0</b></div><div><small class="muted">عمولتك</small><b class="gold" data-com>0</b></div></div>
+      <button class="btn ghost hidden" type="button" data-again>${icon('plus', 'sm')} حفظ وأخرى</button>
       <button class="btn primary hidden" type="button" data-save>${icon('save', 'sm')} حفظ الفاتورة</button>`,
     onMount: (el, close) => {
-      pp.bind(el);
+      const cmp = () => {
+        const box = el.querySelector('[data-ocr-cmp]'), t = totals(), x = sc?.state().scan?.extracted;
+        if (!x?.total || !t.count) { box.classList.add('hidden'); return; }
+        const same = Math.abs(x.total - t.total) < 0.01;
+        box.innerHTML = same ? `${icon('checkCircle', 'sm')} المبلغ المطبوع على الفاتورة (<b class="num">${n(x.total)}</b>) يطابق إجمالي البنود.`
+          : `${icon('alert', 'sm')} المبلغ المطبوع على الفاتورة <b class="num">${n(x.total)}</b> ر.س يختلف عن إجمالي البنود المختارة <b class="num">${n(t.total)}</b> ر.س — راجع الكميات.`;
+        box.className = `hint ${same ? 'ok-t' : 'warn-t'}`;
+      };
+      sc = bindScan(el, {
+        onResult: ({ scan }) => {
+          // Suggest catalogue items whose names appear on the receipt (the barber still confirms quantities)
+          const read = (scan?.extracted?.items || []).map((i) => i.name);
+          if (read.length && type && !totals().count) {
+            for (const it of cur()) if (read.some((r) => r.includes(it.name) || it.name.includes(r))) qty.set(it.id, 1);
+            refresh();
+          }
+          cmp();
+        },
+      });
       const s1 = el.querySelector('[data-step1]'), s2 = el.querySelector('[data-step2]');
-      const list = el.querySelector('[data-items]'), save = el.querySelector('[data-save]'), sum = el.querySelector('[data-sum]');
+      const list = el.querySelector('[data-items]'), save = el.querySelector('[data-save]'), again = el.querySelector('[data-again]'), sum = el.querySelector('[data-sum]');
       const cur = () => (type === 'service' ? services : products);
       const totals = () => {
         let total = 0, com = 0, count = 0;
@@ -58,11 +79,12 @@ export async function itemisedInvoiceSheet(onDone, { catalog } = {}) {
         const t = totals();
         el.querySelector('[data-total]').textContent = `${n(t.total)} ر.س`;
         el.querySelector('[data-com]').textContent = `${n(t.com)} ر.س`;
-        save.disabled = !t.count;
+        save.disabled = !t.count; again.disabled = !t.count;
+        if (sc) cmp();
       };
       const showList = (k) => {
         type = k; qty.clear();
-        s1.classList.add('hidden'); s2.classList.remove('hidden'); sum.classList.remove('hidden'); save.classList.remove('hidden');
+        s1.classList.add('hidden'); s2.classList.remove('hidden'); sum.classList.remove('hidden'); save.classList.remove('hidden'); again.classList.remove('hidden');
         el.querySelector('[data-type-label]').textContent = INVOICE_TYPES[k];
         list.innerHTML = cur().map((it) => {
           const out = it.stock_qty !== null && it.stock_qty <= 0;
@@ -83,36 +105,42 @@ export async function itemisedInvoiceSheet(onDone, { catalog } = {}) {
         refresh();
       };
       el.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => showList(b.dataset.type)));
-      el.querySelector('[data-back]').addEventListener('click', () => { s2.classList.add('hidden'); s1.classList.remove('hidden'); sum.classList.add('hidden'); save.classList.add('hidden'); });
+      el.querySelector('[data-back]').addEventListener('click', () => { s2.classList.add('hidden'); s1.classList.remove('hidden'); sum.classList.add('hidden'); save.classList.add('hidden'); again.classList.add('hidden'); });
       el.querySelectorAll('[data-pay] [data-m]').forEach((c) => c.addEventListener('click', () => {
         payment = c.dataset.m; el.querySelectorAll('[data-pay] .chip').forEach((x) => x.classList.toggle('active', x === c));
       }));
       // one type only? skip the first step
       if (!services.length !== !products.length) showList(services.length ? 'service' : 'product');
 
-      save.addEventListener('click', async () => {
+      const doSave = async (anotherAfter) => {
         const t = totals();
         if (!t.count) return toast('اختر خدمة أو منتجاً واحداً على الأقل', 'err');
-        const blob = pp.getBlob();
-        if (!blob) return toast('صورة الفاتورة إلزامية — صوّر الفاتورة أولاً', 'err');
-        save.disabled = true; save.textContent = 'جارٍ رفع الصورة…';
-        let f = null;
+        const st = sc.state();
+        if (st.busy) return toast('انتظر حتى ينتهي رفع وقراءة الصورة', 'err');
+        if (!st.fileId) return toast('صورة الفاتورة إلزامية — صوّر الفاتورة أولاً', 'err');
+        save.disabled = again.disabled = true;
         try {
-          f = await upload('invoice', blob);
-          save.textContent = 'جارٍ الحفظ…';
-          const r = await post('/api/invoices', {
+          const body = {
             invoice_type: type, payment_method: payment, notes: el.querySelector('[data-notes]').value,
-            items: [...qty].filter(([, q]) => q > 0).map(([item_id, q]) => ({ item_id, qty: q })), image_file_id: f.id,
-          });
+            items: [...qty].filter(([, q]) => q > 0).map(([item_id, q]) => ({ item_id, qty: q })), image_file_id: st.fileId, scan_id: st.scan?.scan_id,
+          };
+          const r = await saveWithDuplicateCheck((ok) => post('/api/invoices', { ...body, confirm_duplicate: ok }), (m) => confirmBox(m, { ok: 'متابعة التسجيل', title: 'تنبيه تكرار' }));
+          if (!r) return;
+          sc.markSaved(); savedCount++;
           toast(`تم حفظ الفاتورة #${r.invoice.number} — ${n(r.invoice.amount)} ر.س • عمولتك ${n(r.invoice.barber_share)} ر.س`);
-          close(r.invoice); onDone?.(r.invoice);
+          onDone?.(r.invoice);
+          for (const l of r.invoice.lines || []) { const it = items.find((x) => x.id === l.item_id); if (it && it.stock_qty !== null) it.stock_qty -= l.quantity; }
+          if (anotherAfter) {
+            sc.reset(); el.querySelector('[data-notes]').value = ''; showList(type);
+            const c = el.querySelector('[data-count]'); c.textContent = `تم تسجيل ${savedCount} ${savedCount === 1 ? 'فاتورة' : 'فواتير'} — اختر بنود الفاتورة التالية`; c.classList.remove('hidden');
+          } else close(r.invoice);
         } catch (e) {
-          if (f && e.code !== 'duplicate') del(`/api/files/${f.id}`).catch(() => {});
           toast(e.message, 'err');
-          if (e.code === 'out_of_stock') { const fresh = (await get('/api/catalog')).items; for (const it of fresh) { const o = items.find((x) => x.id === it.id); if (o) o.stock_qty = it.stock_qty; } showList(type); }
-          save.disabled = false; save.innerHTML = String(html`${icon('save', 'sm')} حفظ الفاتورة`);
-        }
-      });
+          if (e.code === 'out_of_stock') { const fresh = (await get('/api/catalog')).items; for (const it of fresh) { const o = items.find((x) => x.id === it.id); if (o) o.stock_qty = it.stock_qty; } refresh(); }
+        } finally { save.disabled = again.disabled = !totals().count; }
+      };
+      save.addEventListener('click', () => doSave(false));
+      again.addEventListener('click', () => doSave(true));
     },
-  });
+  }).finally(() => sc?.discard());
 }

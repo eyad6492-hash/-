@@ -13,10 +13,11 @@ const SETUP_TOKEN = 'ui-setup-token-123456';
 const SHOTS = 'screenshots';
 const SALON = { latitude: 24.7136, longitude: 46.6753 };
 const INVOICE_IMG = process.env.INVOICE_IMG || path.resolve('tests/fixtures/invoice.jpg');
+const IMG = (k) => path.resolve(`tests/fixtures/invoice${k}.jpg`); // distinct photos (same photo twice = duplicate warning)
 
 fs.rmSync(STATE, { recursive: true, force: true }); fs.mkdirSync(SHOTS, { recursive: true });
 execSync(`npx wrangler d1 migrations apply DB --local --persist-to ${STATE}`, { stdio: 'ignore' });
-const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', `SETUP_TOKEN:${SETUP_TOKEN}`], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', `SETUP_TOKEN:${SETUP_TOKEN}`, '--var', 'TEST_MODE:1', '--var', 'OCR_FAKE_TOTAL:85'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 let devLog = ''; dev.stdout.on('data', (d) => (devLog += d)); dev.stderr.on('data', (d) => (devLog += d));
 
 let cookie = '';
@@ -69,14 +70,32 @@ async function main() {
     await b.click('[data-in]'); const t = await toastText(b, /حضورك|خارج|تعذر/); if (!/تم تسجيل حضورك/.test(t)) throw new Error(t);
     await b.waitForTimeout(600); await shot(b, '03-barber-checked-in');
   });
-  await step('تسجيل فاتورة بصورة (إلزامية)', async () => {
-    await b.click('[data-inv]'); await b.waitForSelector('.sheet [name=amount]');
-    await b.fill('.sheet [name=amount]', '150');
-    await b.click('.sheet [data-submit]'); const t1 = await toastText(b, /إلزامية/); if (!/إلزامية/.test(t1)) throw new Error('expected image-required error, got: ' + t1);
-    await b.setInputFiles('.sheet [data-gal]', INVOICE_IMG); await b.waitForSelector('.sheet .photo-drop.has img');
-    await b.fill('.sheet [name=service_type]', 'قص + ذقن');
+  await step('تسجيل فاتورة: الصورة إلزامية ← قراءة آلية ← مراجعة وتعديل المبلغ', async () => {
+    await b.click('[data-inv]'); await b.waitForSelector('.sheet [data-amount]');
+    await b.fill('.sheet [data-amount]', '150');
+    await b.click('.sheet [data-save]'); const t1 = await toastText(b, /إلزامية/); if (!/إلزامية/.test(t1)) throw new Error('expected image-required error, got: ' + t1);
+    await b.fill('.sheet [data-amount]', '');
+    await b.setInputFiles('.sheet [data-gal]', INVOICE_IMG);
+    await b.waitForSelector('.sheet .scan-total'); // reading finished
+    const pre = await b.inputValue('.sheet [data-amount]'); if (pre !== '85') throw new Error('prefill ' + pre);
     await shot(b, '04-new-invoice');
-    await b.click('.sheet [data-submit]'); const t = await toastText(b, /تم حفظ الفاتورة/); if (!/تم حفظ الفاتورة/.test(t)) throw new Error(t);
+    await b.fill('.sheet [data-amount]', '150'); // the barber corrects the reading
+    await b.click('.sheet [data-again]'); const t = await toastText(b, /تم حفظ الفاتورة/); if (!/تم حفظ الفاتورة/.test(t)) throw new Error(t);
+    await b.waitForSelector('.sheet [data-count]:not(.hidden)');
+  });
+  await step('فواتير متتالية بدون حد + تنبيه التكرار عند إعادة نفس الصورة', async () => {
+    await b.setInputFiles('.sheet [data-gal]', IMG(1)); await b.waitForSelector('.sheet .scan-total');
+    await b.click('.sheet [data-again]'); await toastText(b, /تم حفظ الفاتورة/);
+    await b.waitForFunction(() => /2/.test(document.querySelector('.sheet [data-count]')?.textContent || ''));
+    await b.setInputFiles('.sheet [data-gal]', IMG(1)); await b.waitForSelector('.sheet [data-dups]:not(.hidden)');
+    await shot(b, '04b-duplicate-warning');
+    await b.click('.sheet [data-save]');
+    await b.waitForSelector('.sheet-wrap:last-child [data-ok]'); const msg = await b.textContent('.sheet-wrap:last-child .sh-body');
+    if (!msg.includes('قد تكون هذه الفاتورة مسجلة مسبقاً، هل تريد المتابعة؟')) throw new Error(msg);
+    await b.click('.sheet-wrap:last-child [data-ok]'); await toastText(b, /تم حفظ الفاتورة/);
+    const mine = await b.evaluate(() => fetch('/api/me/invoices').then((r) => r.json()));
+    if (mine.items.length !== 3) throw new Error('saved ' + mine.items.length);
+    const src = mine.items.map((i) => i.amount_source).sort().join(','); if (src !== 'ocr,ocr,ocr_edited') throw new Error(src);
   });
   await step('صفحة فواتيري', async () => { await b.goto(BASE + '/#/me/invoices'); await b.waitForSelector('.list .row'); await shot(b, '05-my-invoices'); });
   await step('تفاصيل الفاتورة وطلب تعديل', async () => {
@@ -101,7 +120,7 @@ async function main() {
   await step('دخول المدير ولوحة التحكم', async () => {
     await a.goto(BASE + '/'); await a.fill('[name=email]', 'owner@salon.test'); await a.fill('[name=password]', 'Owner12345'); await a.click('#login button[type=submit]');
     await a.waitForSelector('.kpi'); await a.waitForTimeout(500); await shot(a, '11-admin-dashboard');
-    const sales = await a.textContent('.kpi.hl .val'); if (!/150/.test(sales)) throw new Error('today revenue: ' + sales);
+    const sales = await a.textContent('.kpi.hl .val'); if (!/320/.test(sales)) throw new Error('today revenue: ' + sales);
   });
   await step('الموظفون وملف الموظف', async () => {
     await a.goto(BASE + '/#/employees'); await a.waitForSelector('.list .row'); await shot(a, '12-employees');
@@ -172,7 +191,7 @@ async function main() {
     await b.click('.sheet .pick:has-text("حلاقة اللحية") [data-toggle]');
     const tot = await b.textContent('.sheet [data-total]'), com = await b.textContent('.sheet [data-com]');
     if (!/80/.test(tot) || !/30/.test(com)) throw new Error(`total ${tot} commission ${com}`);
-    await b.setInputFiles('.sheet [data-gal]', INVOICE_IMG); await b.waitForSelector('.sheet .photo-drop.has img');
+    await b.setInputFiles('.sheet [data-gal]', IMG(2)); await b.waitForSelector('.sheet .scan-total');
     await shot(b, '38-invoice-services');
     await b.click('.sheet [data-save]'); const t = await toastText(b, /تم حفظ الفاتورة|صورة|اختر|خطأ/); if (!/عمولتك 30/.test(t)) throw new Error(t);
   });
@@ -183,7 +202,7 @@ async function main() {
     await b.click('.sheet [data-pay] [data-m="مدى / شبكة"]');
     const tot = await b.textContent('.sheet [data-total]'), com = await b.textContent('.sheet [data-com]');
     if (!/180/.test(tot) || !/17/.test(com)) throw new Error(`total ${tot} commission ${com}`);
-    await b.setInputFiles('.sheet [data-gal]', INVOICE_IMG); await b.waitForSelector('.sheet .photo-drop.has img');
+    await b.setInputFiles('.sheet [data-gal]', IMG(3)); await b.waitForSelector('.sheet .scan-total');
     await shot(b, '39-invoice-products');
     await b.click('.sheet [data-save]'); const t = await toastText(b, /180 ر.س|صورة|اختر|متوفرة|خطأ/); if (!/تم حفظ الفاتورة/.test(t)) throw new Error(t);
     const st = await a.evaluate(() => fetch('/api/catalog?manage=1').then((r) => r.json()));
