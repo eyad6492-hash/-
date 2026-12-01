@@ -238,3 +238,89 @@ export function trialState(t, today) {
   if (diffDays(today, t.end_date) <= (t.alert_days ?? 1)) return 'ending';
   return 'active';
 }
+
+// ======================= v1.9: monthly dues ledger =======================
+/**
+ * Builds the dues ledger of a subscription: one row per billing period from the cycle start up to the
+ * next upcoming one. Due dates come only from the cycle (start / pay day / cycle days) — never from
+ * payment dates. Non-voided payments are applied oldest-period-first; each row keeps the actual
+ * payment date(s). `frozenFrom` marks periods due on/after a freeze start as frozen.
+ */
+export function computeDues(sub, payments, today, { frozenFrom = null, maxRows = 36 } = {}) {
+  if (!sub) return [];
+  const open = sub.sub_type === 'open';
+  const monthly = num(open ? sub.monthly_amount ?? (num(sub.amount) || null) : sub.monthly_amount) || 0;
+  const pays = (payments || []).filter((p) => !p.voided_at && p.type === 'subscription' && (!p.subscription_id || p.subscription_id === sub.id))
+    .sort((a, b) => (a.date + (a.created_at || '')).localeCompare(b.date + (b.created_at || '')));
+  const rows = [];
+  const status = (r) => {
+    if (r.frozen) return 'frozen';
+    if (r.amount && r.paid + 0.009 >= r.amount) return 'paid';
+    if (!r.amount && r.paid > 0) return 'paid';
+    if (r.paid > 0) return 'partial';
+    return r.due_date < today ? 'late' : r.due_date === today ? 'due' : 'upcoming';
+  };
+  if (monthly > 0 || open) {
+    const first = sub.first_due_date || defaultFirstDue(sub);
+    const payDay = sub.pay_day || parseDate(first).getUTCDate();
+    const cycle = num(sub.cycle_days) || null;
+    const end = open ? null : sub.end_date;
+    let k = 0;
+    // all periods due up to today, plus the next upcoming one
+    while (k < 600) {
+      const d = dueAt(first, payDay, cycle, k);
+      if (end && d > end) break;
+      const next = dueAt(first, payDay, cycle, k + 1);
+      rows.push({ index: k, due_date: d, period_end: addDays(next, -1), amount: monthly || null, paid: 0, payments: [], paid_date: null });
+      if (d > today) break;
+      k++;
+    }
+    let pool = pays.map((p) => ({ ...p, left: p.amount }));
+    if (monthly > 0) {
+      for (const r of rows) {
+        let need = monthly;
+        for (const p of pool) {
+          if (need <= 0.009) break;
+          if (p.left <= 0.009) continue;
+          const take = Math.min(p.left, need);
+          p.left -= take; need -= take; r.paid = round2(r.paid + take);
+          r.payments.push({ id: p.id, amount: round2(take), date: p.date }); r.paid_date = p.date;
+        }
+      }
+      // money beyond the listed periods counts as paid in advance for the following ones
+      let extra = round2(pool.reduce((s, p) => s + Math.max(p.left, 0), 0));
+      while (extra > 0.009 && rows.length < 600) {
+        const last = rows[rows.length - 1];
+        const i = last.index + 1;
+        const d = dueAt(first, payDay, cycle, i);
+        if (end && d > end) break;
+        const take = Math.min(extra, monthly);
+        rows.push({ index: i, due_date: d, period_end: addDays(dueAt(first, payDay, cycle, i + 1), -1), amount: monthly, paid: round2(take), payments: [], paid_date: pool.filter((p) => p.left > 0.009).pop()?.date || null, advance: true });
+        extra = round2(extra - take);
+      }
+      // always show the next period still to be paid
+      const lastR = rows[rows.length - 1];
+      if (lastR && lastR.paid + 0.009 >= monthly) {
+        const i = lastR.index + 1, d = dueAt(first, payDay, cycle, i);
+        if (!end || d <= end) rows.push({ index: i, due_date: d, period_end: addDays(dueAt(first, payDay, cycle, i + 1), -1), amount: monthly, paid: 0, payments: [], paid_date: null });
+      }
+    } else {
+      // amount not agreed yet: a period counts as paid when a payment was recorded against it
+      for (const r of rows) for (const p of pays) if (p.prev_due_date === r.due_date) { r.paid = round2(r.paid + p.amount); r.payments.push({ id: p.id, amount: p.amount, date: p.date }); r.paid_date = p.date; }
+    }
+  } else if (num(sub.amount) > 0) {
+    const due = sub.first_due_date || sub.start_date;
+    const r = { index: 0, due_date: due, period_end: sub.end_date, amount: num(sub.amount), paid: 0, payments: [], paid_date: null };
+    for (const p of pays) { r.paid = round2(r.paid + p.amount); r.payments.push({ id: p.id, amount: p.amount, date: p.date }); r.paid_date = p.date; }
+    rows.push(r);
+  }
+  for (const r of rows) {
+    r.frozen = !!(frozenFrom && r.due_date >= frozenFrom && !(r.amount && r.paid + 0.009 >= r.amount));
+    r.remaining = r.amount ? round2(Math.max(r.amount - r.paid, 0)) : null;
+    r.status = status(r);
+    r.days_late = r.status === 'late' || r.status === 'partial' && r.due_date < today ? diffDays(r.due_date, today) : 0;
+    r.paid_late_days = r.paid_date && r.status === 'paid' ? diffDays(r.due_date, r.paid_date) : null;  // >0 late, <0 early
+  }
+  return rows.slice(-maxRows);
+}
+export const DUE_STATUS = { paid: 'مدفوع', partial: 'مدفوع جزئيًا', late: 'متأخر', due: 'مستحق اليوم', upcoming: 'قادم', frozen: 'مجمد' };

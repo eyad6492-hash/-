@@ -1,11 +1,12 @@
 import { html, raw, icon, mount, money, moneyText, n, logo, date, dateShort, dateTime, empty, toast, sheet, confirmBox, copyText, kpi, relDays } from '../ui.js';
 import { get, post, del, put, invalidate, lookups } from '../api.js';
 import { can, setTitle, go, refresh, state } from '../app.js';
-import { dueLabel, addDays, BILLING_MODELS, SUB_TYPES, BILLING_MODES, SUB_STATUS, PAY_STATUS, PAY_METHODS, PAY_TYPES, CAMPAIGN_STATUS, TASK_PRIORITY, TASK_STATUS, RATINGS, QUOTE_STATUS, computeMetrics } from '../shared.js';
+import { DUE_STATUS, dueLabel, addDays, BILLING_MODELS, SUB_TYPES, BILLING_MODES, SUB_STATUS, PAY_STATUS, PAY_METHODS, PAY_TYPES, CAMPAIGN_STATUS, TASK_PRIORITY, TASK_STATUS, RATINGS, QUOTE_STATUS, computeMetrics } from '../shared.js';
 import * as F from '../forms.js';
 import { GOALS, goalLabel, kpiLabel, REPORT_TYPES } from '../goals.js';
 import { statusBadge } from './clients.js';
 
+const DUE_BADGE = { paid: 'b-green', partial: 'b-gold', late: 'b-red', due: 'b-pink', upcoming: 'b-gray', frozen: 'b-blue' };
 const diffD = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 export const waLink = (phone, text = '') => {
   let p = String(phone || '').replace(/\D/g, '');
@@ -20,7 +21,7 @@ const RATE_BADGE = { excellent: 'b-green', good: 'b-cyan', improve: 'b-gold', pr
 export { PAY_BADGE, SUB_BADGE, CAMP_BADGE, PRIO_BADGE, RATE_BADGE };
 
 const TABS = [
-  ['summary', 'الملخص'], ['info', 'المعلومات والنشاط'], ['campaigns', 'الحملات', 'campaigns.view'], ['accounts', 'الحسابات والمنصات'], ['followups', 'المتابعة'],
+  ['summary', 'الملخص'], ['dues', 'الاستحقاقات', 'payments.view'], ['info', 'المعلومات والنشاط'], ['campaigns', 'الحملات', 'campaigns.view'], ['accounts', 'الحسابات والمنصات'], ['followups', 'المتابعة'],
   ['tasks', 'المهام', 'tasks.manage'], ['subscription', 'الاشتراك'], ['payments', 'المدفوعات', 'payments.view'], ['reports', 'التقارير'], ['quotes', 'عروض الأسعار', 'quotes.view'],
   ['notes', 'الملاحظات'], ['activity', 'سجل النشاط', 'activity.view'],
 ];
@@ -34,7 +35,8 @@ export default async function clientPage(main, { id }, q, stale) {
   setTitle('تفاصيل العميل');
   let tab = q.tab || lastTab[id] || 'summary';
   const tabs = TABS.filter((t) => !t[2] || can(t[2]));
-  const lastPayment = d.payments?.[0];
+  const lastPayment = (d.payments || []).find((p) => !p.voided_at);
+  const todayStr = F.today();
 
   mount(main, html`
     <div class="card" style="padding:14px">
@@ -62,6 +64,7 @@ export default async function clientPage(main, { id }, q, stale) {
 
   const panels = {
     summary: () => html`
+      ${s && can('payments.view') && d.dues?.length ? monthCard() : ''}
       ${c.tenure || c.start_date ? html`<div class="card" style="margin-bottom:12px;padding:14px;background:linear-gradient(135deg,rgba(34,211,238,.12),rgba(124,92,255,.12))">
         <div class="row"><span class="kv-ic qc-cyan" style="width:42px;height:42px;border-radius:12px;display:grid;place-items:center">${icon('clock')}</span>
           <div class="grow"><div class="xs muted">العميل منذ ${date(c.start_date)}</div><div class="bold" style="font-size:18px">مدة التعامل: ${c.tenure ? c.tenure.label : 'يبدأ ' + date(c.start_date)}</div>
@@ -105,6 +108,13 @@ export default async function clientPage(main, { id }, q, stale) {
         ${qaBtn('vault', 'key', 'qc-red', 'بيانات الحسابات', 'vault.view')}
         ${qaBtn('alert', 'bell', c.pay_alert_enabled ? 'qc-green' : 'qc-orange', c.pay_alert_enabled ? `تنبيه الدفع (${c.pay_alert_days} أيام)` : 'تنبيه الدفع', 'clients.edit')}
       </div></div>`,
+
+    dues: () => html`${(d.dues || []).length ? html`<div class="stack" style="gap:8px">${[...d.dues].reverse().map((r) => html`<div class="due-row st-${r.status}">
+        <div class="row"><div class="grow"><b>${date(r.due_date)}</b><div class="xs muted">الفترة حتى ${date(r.period_end)}${r.advance ? ' • مدفوع مقدمًا' : ''}</div></div>
+          <div style="text-align:left"><b class="num">${r.amount != null ? money(r.amount, 0) : '—'}</b><div><span class="badge ${DUE_BADGE[r.status]}">${DUE_STATUS[r.status]}</span></div></div></div>
+        ${r.paid_date ? html`<div class="xs" style="color:${r.status === 'paid' ? '#4ade80' : 'var(--gold)'};margin-top:4px">${r.status === 'partial' ? `مدفوع ${n(r.paid)} من ${n(r.amount)} — ` : '✓ '}دُفع بتاريخ ${date(r.paid_date)}${r.paid_late_days > 0 ? ` (متأخر ${r.paid_late_days} يوم)` : r.paid_late_days < 0 ? ' (مبكرًا)' : ''}</div>` : r.status === 'late' ? html`<div class="xs" style="color:#fb7185;margin-top:4px">متأخر ${r.days_late} يوم</div>` : ''}
+        ${['late', 'due', 'partial'].includes(r.status) && r === d.dues.find((x) => ['late', 'due', 'partial'].includes(x.status)) && can('payments.create') ? html`<button class="btn success block" style="margin-top:8px;height:42px" data-act="quickpay">${icon('check', 'sm')} تم الدفع</button>` : ''}</div>`)}</div>
+      <p class="xs muted" style="margin-top:10px">تُنشأ الاستحقاقات تلقائيًا من دورة الاشتراك (${s?.billing?.cycle_days ? `كل ${s.billing.cycle_days} يوم` : `يوم ${s?.billing?.pay_day || ''} من كل شهر`}). تاريخ الدفع لا يغيّر مواعيدها.</p>` : empty(c.billing_model === 'commission' ? 'عميل بنظام نسبة — بدون استحقاقات شهرية' : 'لا يوجد اشتراك — أضف اشتراكًا لتظهر الاستحقاقات', 'receipt')}`,
 
     info: () => html`<div class="card"><div class="kvlist">
       ${[['اسم العميل', c.name], ['المتجر / النشاط', c.store_name], ['نوع النشاط', c.business_type], ['الهدف الإعلاني', c.ad_goal ? goalLabel(c.ad_goal, c.ad_goal_label) : 'غير محدد'], ['المؤشر الرئيسي KPI', c.ad_kpi ? kpiLabel(c.ad_goal, c.ad_kpi) : null], ['الجوال', c.phone ? html`<a class="num" href="tel:${c.phone}">${c.phone}</a>` : null], ['البريد', c.email],
@@ -166,6 +176,7 @@ export default async function clientPage(main, { id }, q, stale) {
       ${d.payments.length ? html`<div class="pay-table">${d.payments.map((p) => {
         const late = p.prev_due_date && p.date > p.prev_due_date ? diffD(p.prev_due_date, p.date) : 0;
         const stt = !p.prev_due_date ? ['تم الاستلام', 'b-green'] : late > 0 ? [`متأخرة ${late} يوم`, 'b-red'] : p.date < p.prev_due_date ? ['مبكرة', 'b-cyan'] : ['في الموعد', 'b-green'];
+        if (p.voided_at) return html`<a class="pay-row voided" href="#/payment/${p.id}" style="color:inherit"><div class="row between"><b style="text-decoration:line-through">${money(p.amount)}</b><span class="badge b-gray">ملغاة</span></div><div class="xs muted">${date(p.date)}${p.void_reason ? ` • ${p.void_reason}` : ''}</div></a>`;
         return html`<a class="pay-row" href="#/payment/${p.id}" style="color:inherit">
           <div class="row between"><b style="font-size:16px">${money(p.amount)}${p.has_receipt ? html` <span class="xs" style="color:var(--cyan)">🧾</span>` : ''}</b><span class="badge ${stt[1]}">${stt[0]}</span></div>
           <div class="pay-grid">
@@ -188,6 +199,28 @@ export default async function clientPage(main, { id }, q, stale) {
     activity: () => html`<div class="list">${d.activity?.length ? d.activity.map((a) => html`<div class="item" style="cursor:default"><span class="logo sm" style="background:var(--surface-2);color:var(--muted)">${icon('history', 'sm')}</span><div class="it-body"><div class="it-title">${a.action}</div><div class="it-sub">${dateTime(a.created_at)} • ${a.user_name}${a.details ? ' • ' + a.details : ''}</div></div></div>`) : empty('لا يوجد نشاط', 'history')}</div>`,
   };
 
+  // «هل دفع هذا الشهر؟» — the current period (latest due on/before today)
+  function monthCard() {
+    const dues = d.dues;
+    const cur = [...dues].reverse().find((r) => r.due_date <= todayStr) || dues[0];
+    const nextRow = dues.find((r) => r.due_date > todayStr && r.status !== 'paid') || dues.find((r) => r.due_date > todayStr);
+    const payable = dues.find((r) => ['late', 'due', 'partial'].includes(r.status));
+    const paidCount = (d.payments || []).filter((p) => !p.voided_at && p.type === 'subscription').length;
+    const lastPay = (d.payments || []).find((p) => !p.voided_at);
+    const st = cur.status;
+    return html`<div class="card month-card st-${st}" style="margin-bottom:12px;padding:14px">
+      <div class="row between"><b>${icon('receipt', 'sm')} اشتراك هذه الفترة</b><span class="badge ${DUE_BADGE[st]}" style="font-size:14px">${DUE_STATUS[st]}</span></div>
+      <div class="month-big">${st === 'paid' ? '✓ دفع هذا الشهر' : st === 'frozen' ? 'الاشتراك مجمد' : st === 'upcoming' ? 'لم يحن الاستحقاق بعد' : '✗ لم يدفع هذا الشهر'}</div>
+      <div class="grid-2" style="margin-top:8px">
+        <div><div class="xs muted">قيمة الاشتراك</div><b>${cur.amount != null ? money(cur.amount) : 'غير محدد'}</b></div>
+        <div><div class="xs muted">استحقاق الفترة</div><b>${date(cur.due_date)}</b></div>
+        <div><div class="xs muted">الاستحقاق القادم</div><b>${nextRow ? date(nextRow.due_date) : '—'}</b></div>
+        <div><div class="xs muted">آخر دفعة</div><b>${lastPay ? date(lastPay.date) : '—'}</b></div>
+        <div><div class="xs muted">عدد الدفعات المسجلة</div><b class="num">${paidCount}</b></div>
+        <div><div class="xs muted">بداية الاشتراك</div><b>${date(s.start_date)}</b></div>
+      </div>
+      ${payable && can('payments.create') ? html`<button class="btn success block lg" style="margin-top:12px" data-act="quickpay">${icon('check')} تم الدفع — ${date(payable.due_date)}${payable.remaining ? ` (${n(payable.remaining)} ر.س)` : ''}</button>` : ''}</div>`;
+  }
   function billingCard() {
     const b = s.billing || {};
     const st = s.pay_status;
@@ -224,6 +257,7 @@ export default async function clientPage(main, { id }, q, stale) {
     delete: () => deleteClient(c),
     alert: async () => after(await F.alertForm(c)),
     goal: async () => after(await F.goalForm(c)),
+    quickpay: async () => { const row = (d.dues || []).find((x) => ['late', 'due', 'partial'].includes(x.status)); if (row) after(await F.quickPay({ ...row, client_id: c.id, name: c.name })); },
     'next-due': async () => after(await F.nextDueForm(c, s)),
     freeze: async () => after(await F.freezeForm(c)),
     unfreeze: async () => after(await F.unfreezeForm(c)),

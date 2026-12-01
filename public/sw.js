@@ -1,5 +1,5 @@
 // Service worker: caches the app shell only. API responses (client data) are never cached.
-const VERSION = 'mbcc-v1.1.0';
+const VERSION = 'mbcc-v1.9.0';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/favicon.png',
   '/js/app.js', '/js/ui.js', '/js/api.js', '/js/icons.js', '/js/shared.js', '/js/charts.js', '/js/forms.js',

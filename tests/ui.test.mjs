@@ -193,6 +193,33 @@ try {
   await page.click('a[href*="/reports/new?from="]'); await wait(1200);
   const sim = await page.evaluate(() => [...document.querySelectorAll('[data-goal].active')].map((x) => x.dataset.goal).join());
   if (sim !== 'full') errors.push('[similar] type not kept: ' + sim);
+  // v1.9: quick add client → automatic dues → «تم الدفع» with past date → cycle unchanged → void keeps record
+  await page.goto(`${BASE}/#/clients`); await wait(900);
+  await page.click('[data-add]'); await wait(400); await shot('120-quick-client');
+  const startD = await page.evaluate(() => { const d = new Date(Date.now() + 3 * 3600e3 - 40 * 864e5); return d.toISOString().slice(0, 10); });
+  await page.fill('.sheet [name=name]', 'عميل اختبار سريع'); await page.fill('.sheet [name=monthly]', '1000'); await page.fill('.sheet [name=start]', startD);
+  await page.click('.sheet [data-g="sales"]'); await page.click('.sheet [data-submit]'); await wait(1500);
+  const qcid = await page.evaluate(() => location.hash.split('/')[2]?.split('?')[0]);
+  await page.goto(`${BASE}/#/dues?f=unpaid`); await wait(1200); await shot('121-dues');
+  const row = page.locator('.due-row', { hasText: 'عميل اختبار سريع' }).first();
+  if (!(await row.count())) errors.push('[dues] new client not listed as unpaid');
+  else {
+    await row.locator('[data-pay]').click(); await wait(400);
+    await page.click('.sheet [data-pd] [data-v]:nth-child(2)'); await shot('122-quickpay');
+    await page.click('.sheet [data-submit]'); await wait(1500);
+    const cd = await page.evaluate(async (id) => (await (await fetch(`/api/clients/${id}`)).json()), qcid);
+    const first = cd.dues[0];
+    if (first.status !== 'paid' || first.due_date !== startD) errors.push('[dues] first period not paid: ' + JSON.stringify(first));
+    if (cd.dues[1]?.due_date?.slice(8) !== startD.slice(8) && Number(startD.slice(8)) <= 28) errors.push('[dues] cycle shifted: ' + cd.dues[1]?.due_date);
+    await page.goto(`${BASE}/#/clients/${qcid}?tab=dues`); await wait(1000); await shot('123-client-dues');
+    await page.goto(`${BASE}/#/clients/${qcid}?tab=summary`); await wait(1000); await shot("124-client-month");
+    if (!(await page.locator('.month-card').count())) errors.push('[dues] month card missing');
+    const pid = cd.payments[0].id;
+    await page.goto(`${BASE}/#/payment/${pid}`); await wait(900); await page.click('[data-void]'); await wait(400);
+    await page.fill('.sheet [name=reason]', 'تجربة'); await page.click('.sheet [data-submit]'); await wait(1200); await shot('125-voided');
+    const cv = await page.evaluate(async (id) => (await (await fetch(`/api/clients/${id}`)).json()), qcid);
+    if (cv.dues[0].status === 'paid' || !cv.payments.find((p) => p.id === pid)?.voided_at) errors.push('[void] payment not voided properly');
+  }
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });
   const dp = await desk.newPage(); dp.on('pageerror', (e) => errors.push(`[desktop] ${e.message}`));

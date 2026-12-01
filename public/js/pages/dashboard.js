@@ -61,10 +61,10 @@ export default async function dashboard(main, _p, _q, stale) {
       <div class="grid-2">
         <a class="kv" href="#/payments/register"><span class="kv-ic qc-green">${icon('coins', 'sm')}</span><div class="grow"><div class="k">المستلم اليوم (${s.received_today_count})</div><div class="v">${money(s.received_today, 0)}</div></div></a>
         <a class="kv" href="#/payments/register"><span class="kv-ic qc-blue">${icon('calendar', 'sm')}</span><div class="grow"><div class="k">المستلم هذا الشهر</div><div class="v">${money(s.collected_month, 0)}</div></div></a>
-        <a class="kv" href="#/payments/upcoming?f=today"><span class="kv-ic qc-pink">${icon('bell', 'sm')}</span><div class="grow"><div class="k">مستحقة اليوم</div><div class="v num">${n(s.payments_due_today, 0)}</div></div></a>
-        <a class="kv" href="#/payments/upcoming?f=late"><span class="kv-ic qc-red">${icon('alert', 'sm')}</span><div class="grow"><div class="k">متأخرة</div><div class="v num">${n(s.payments_late, 0)}</div></div></a>
+        <a class="kv" href="#/dues?f=today"><span class="kv-ic qc-pink">${icon('bell', 'sm')}</span><div class="grow"><div class="k">مستحقة اليوم</div><div class="v num">${n(s.payments_due_today, 0)}</div></div></a>
+        <a class="kv" href="#/dues?f=late"><span class="kv-ic qc-red">${icon('alert', 'sm')}</span><div class="grow"><div class="k">متأخرة</div><div class="v num">${n(s.payments_late, 0)}</div></div></a>
       </div>
-      ${can('payments.create') ? html`<button class="btn primary block" style="margin-top:12px" data-new-payment>${icon('plus')} تسجيل دفعة</button>` : ''}
+      ${can('payments.create') ? html`<div class="grid-2" style="margin-top:12px"><a class="btn success" href="#/dues">${icon('check')} المستحقات — تم الدفع</a><button class="btn primary" data-new-payment>${icon('plus')} تسجيل دفعة</button></div>` : ''}
       ${d.recent_payments?.length ? html`<div class="xs muted" style="margin:12px 2px 6px">آخر الدفعات المسجلة</div><div class="stack" style="gap:6px">${d.recent_payments.map((p) => html`<a class="up-row st-paid" href="#/payment/${p.id}">${logo({ name: p.client_name, logo: p.logo }, 'sm')}<div class="grow" style="min-width:0"><div class="bold ellipsis">${p.client_name}</div><div class="xs muted">${date(p.date)}${p.has_receipt ? ' • 🧾 حوالة' : ''}</div></div><b class="num" style="color:#4ade80">${n(p.amount, 0)}</b></a>`)}</div>` : ''}
     </div>` : ''}
 

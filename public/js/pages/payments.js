@@ -10,6 +10,7 @@ export default async function paymentsPage(main, _p, q, stale) {
   const [{ items: pays }, { items: clients }] = await Promise.all([get('/api/payments'), get('/api/clients')]);
   if (stale()) return;
   const t = today(), month = t.slice(0, 7), year = t.slice(0, 4);
+  pays.splice(0, pays.length, ...pays.filter((p) => !p.voided_at));
   const subs = clients.filter((c) => c.sub && c.sub.amount > 0);
   const sum = (a) => a.reduce((s, x) => s + (Number(x) || 0), 0);
   const late = subs.filter((c) => c.sub.pay_status === 'late');

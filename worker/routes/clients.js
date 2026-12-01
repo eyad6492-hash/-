@@ -2,7 +2,7 @@ import { HttpError, bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, ne
 import { log, need, can } from '../lib/context.js';
 import { loadClientsDerived, deriveSub } from '../lib/derive.js';
 import { addDays, addMonths, diffDays, OPEN_END } from '../lib/shim.js';
-import { PAY_METHODS, PAY_TYPES } from '../../public/js/shared.js';
+import { PAY_METHODS, PAY_TYPES, computeDues, dueAt, defaultFirstDue } from '../../public/js/shared.js';
 
 const CLIENT_STATUSES = ['active', 'stopped', 'frozen', 'former'];
 
@@ -78,7 +78,7 @@ async function currentSub(ctx, clientId) {
   return ctx.env.DB.prepare('SELECT * FROM subscriptions WHERE client_id = ? AND is_current = 1').bind(clientId).first();
 }
 async function subPaid(ctx, subId) {
-  const r = await ctx.env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE subscription_id = ? AND type = 'subscription'").bind(subId).first();
+  const r = await ctx.env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE subscription_id = ? AND type = 'subscription' AND voided_at IS NULL").bind(subId).first();
   return r.t;
 }
 const touch = (ctx, id) => ctx.env.DB.prepare('UPDATE clients SET updated_at = ? WHERE id = ?').bind(nowISO(), id).run();
@@ -150,13 +150,18 @@ export const clientRoutes = {
     const q = (sql) => db.prepare(sql).bind(id).all().then((r) => r.results);
     const out = { client: can(ctx, 'payments.view') ? c : stripMoney(c) };
     const subs = await q('SELECT * FROM subscriptions WHERE client_id = ? ORDER BY start_date DESC');
-    const paidRows = await q("SELECT subscription_id, SUM(amount) t FROM payments WHERE client_id = ? AND type = 'subscription' GROUP BY subscription_id");
+    const paidRows = await q("SELECT subscription_id, SUM(amount) t FROM payments WHERE client_id = ? AND type = 'subscription' AND voided_at IS NULL GROUP BY subscription_id");
     const paidBy = Object.fromEntries(paidRows.map((r) => [r.subscription_id, r.t]));
     const rawClient = await ctx.env.DB.prepare('SELECT pay_alert_enabled, pay_alert_days, trial_id FROM clients WHERE id = ?').bind(id).first();
     out.subscriptions = subs.map((s) => deriveSub(ctx, s, paidBy[s.id] || 0, rawClient));
     if (rawClient.trial_id) out.trial = await ctx.env.DB.prepare('SELECT * FROM trials WHERE id = ?').bind(rawClient.trial_id).first();
     out.freezes = await q('SELECT * FROM freezes WHERE client_id = ? ORDER BY start_date DESC');
-    if (can(ctx, 'payments.view')) out.payments = await q('SELECT * FROM payments WHERE client_id = ? ORDER BY date DESC, created_at DESC');
+    if (can(ctx, 'payments.view')) {
+      out.payments = await q('SELECT * FROM payments WHERE client_id = ? ORDER BY date DESC, created_at DESC');
+      const cur = subs.find((x) => x.is_current);
+      const fr = await ctx.env.DB.prepare('SELECT start_date FROM freezes WHERE client_id = ? AND end_date IS NULL ORDER BY start_date DESC').bind(id).first();
+      out.dues = cur && c.billing_model !== 'commission' ? computeDues(cur, out.payments, ctx.today, { frozenFrom: cur.status === 'frozen' ? fr?.start_date || ctx.today : null }) : [];
+    }
     if (can(ctx, 'campaigns.view')) out.campaigns = await q('SELECT * FROM campaigns WHERE client_id = ? ORDER BY updated_at DESC');
     out.quick_checks = await q('SELECT date, user_name, checked_at FROM quick_checks WHERE client_id = ? ORDER BY date DESC LIMIT 60');
     out.followups = (await q('SELECT * FROM followups WHERE client_id = ? ORDER BY date DESC, created_at DESC LIMIT 100'))
@@ -354,7 +359,7 @@ export const clientRoutes = {
     if (extend && s.next_due_override && days > 0) await ctx.env.DB.prepare('UPDATE subscriptions SET next_due_override = ? WHERE id = ?').bind(addDays(s.next_due_override, days), s.id).run();
     if (shiftDue && !s.next_due_override) {
       const { defaultFirstDue, computeBilling } = await import('../../public/js/shared.js');
-      const paidRow = await ctx.env.DB.prepare("SELECT COALESCE(SUM(amount),0) t FROM payments WHERE subscription_id = ? AND type = 'subscription'").bind(s.id).first();
+      const paidRow = await ctx.env.DB.prepare("SELECT COALESCE(SUM(amount),0) t FROM payments WHERE subscription_id = ? AND type = 'subscription' AND voided_at IS NULL").bind(s.id).first();
       const bill = computeBilling(s, paidRow.t, ctx.today);
       const first = s.first_due_date || defaultFirstDue(s);
       const shiftedNext = addDays(bill.next_due || first, days);
@@ -422,6 +427,13 @@ export const clientRoutes = {
       if (clientKey && /UNIQUE/i.test(String(e.message))) { const dup = await ctx.env.DB.prepare('SELECT id, next_due_date FROM payments WHERE client_key = ?').bind(clientKey).first(); if (dup) return json({ id: dup.id, next_due: dup.next_due_date, duplicate: true }); }
       throw e;
     }
+    if (sub && mode === 'auto' && sub.next_due_override) {
+      // manual due date + "paid": move to the next date of the client's own cycle after it (payment date is ignored)
+      const first = sub.first_due_date || defaultFirstDue(sub), pd = sub.pay_day || Number(first.slice(8)), cyc = sub.cycle_days || null;
+      let k = 0, nd = dueAt(first, pd, cyc, 0);
+      while (nd <= sub.next_due_override && k < 1200) nd = dueAt(first, pd, cyc, ++k);
+      await ctx.env.DB.prepare('UPDATE subscriptions SET next_due_override = ?, updated_at = ? WHERE id = ?').bind(nd, nowISO(), sub.id).run();
+    }
     if (sub && mode === 'auto') {  // record what the automatic schedule gives after this payment
       const [after] = await loadClientsDerived(ctx, 'WHERE id = ?', [c.id]);
       if (after?.sub?.next_due) await ctx.env.DB.prepare('UPDATE payments SET next_due_date = ? WHERE id = ?').bind(after.sub.next_due, row.id).run();
@@ -485,6 +497,25 @@ export const clientRoutes = {
     if (!p) throw notFound();
     await ctx.env.DB.batch([ctx.env.DB.prepare('DELETE FROM payment_receipts WHERE payment_id = ?').bind(p.id), ctx.env.DB.prepare('UPDATE payments SET has_receipt = 0, updated_at = ? WHERE id = ?').bind(nowISO(), p.id)]);
     await log(ctx, 'حذف صورة الحوالة', { entity: 'payment', entity_id: p.id, client_id: p.client_id, details: 'سجل الدفعة باقٍ' });
+    return json({ ok: true });
+  },
+  // Cancel a payment recorded by mistake: kept in the log, excluded from every total and due.
+  'POST /api/payments/:id/void': async (ctx) => {
+    need(ctx, 'payments.create');
+    const p = await ctx.env.DB.prepare('SELECT * FROM payments WHERE id = ?').bind(ctx.params.id).first();
+    if (!p) throw notFound();
+    if (p.voided_at) throw bad('الدفعة ملغاة مسبقًا');
+    const b = await readJson(ctx.req).catch(() => ({}));
+    await ctx.env.DB.prepare('UPDATE payments SET voided_at = ?, void_reason = ?, updated_at = ? WHERE id = ?').bind(nowISO(), str(b?.reason, 300), nowISO(), p.id).run();
+    await log(ctx, 'إلغاء تسجيل دفعة', { entity: 'payment', entity_id: p.id, client_id: p.client_id, details: `${p.amount} — ${p.date}${b?.reason ? ' — ' + str(b.reason, 300) : ''}` });
+    return json({ ok: true });
+  },
+  'POST /api/payments/:id/restore': async (ctx) => {
+    need(ctx, 'payments.create');
+    const p = await ctx.env.DB.prepare('SELECT * FROM payments WHERE id = ?').bind(ctx.params.id).first();
+    if (!p) throw notFound();
+    await ctx.env.DB.prepare('UPDATE payments SET voided_at = NULL, void_reason = NULL, updated_at = ? WHERE id = ?').bind(nowISO(), p.id).run();
+    await log(ctx, 'استعادة دفعة ملغاة', { entity: 'payment', entity_id: p.id, client_id: p.client_id, details: `${p.amount} — ${p.date}` });
     return json({ ok: true });
   },
   'DELETE /api/payments/:id': async (ctx) => {

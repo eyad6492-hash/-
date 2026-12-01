@@ -3,7 +3,7 @@ import { HttpError, bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, ne
 import { log, need, can, userPerms } from '../lib/context.js';
 import { loadClientsDerived } from '../lib/derive.js';
 import { addDays, diffDays, trialState } from '../lib/shim.js';
-import { DEFAULT_QUICK_CHECKLIST, TRIAL_STATUS, PAY_STATUS } from '../../public/js/shared.js';
+import { DEFAULT_QUICK_CHECKLIST, TRIAL_STATUS, PAY_STATUS, computeDues } from '../../public/js/shared.js';
 import { createClient } from './clients.js';
 import { vapidKeys, sendPush } from '../lib/push.js';
 
@@ -66,6 +66,31 @@ export function upcomingRows(clients) {
 }
 
 export const v11Routes = {
+  // Monthly dues across all clients: unpaid/late periods, today's, this month's, recent paid, and the next upcoming one.
+  'GET /api/dues': async (ctx) => {
+    need(ctx, 'payments.view');
+    const db = ctx.env.DB, t = ctx.today;
+    const { results: subs } = await db.prepare("SELECT s.*, c.name, c.phone, c.store_name, c.logo, c.status AS client_status FROM subscriptions s JOIN clients c ON c.id = s.client_id WHERE s.is_current = 1 AND c.status NOT IN ('former') AND c.billing_model != 'commission'").all();
+    const { results: pays } = await db.prepare('SELECT id, client_id, subscription_id, amount, date, type, prev_due_date, voided_at, created_at FROM payments WHERE voided_at IS NULL').all();
+    const { results: frs } = await db.prepare('SELECT client_id, MAX(start_date) s FROM freezes WHERE end_date IS NULL GROUP BY client_id').all();
+    const frBy = Object.fromEntries(frs.map((f) => [f.client_id, f.s]));
+    const byClient = {}; for (const p of pays) (byClient[p.client_id] ||= []).push(p);
+    const monthStart = t.slice(0, 8) + '01', prevMonth = addDays(monthStart, -1).slice(0, 8) + '01';
+    const items = [];
+    for (const s of subs) {
+      if (s.client_status === 'stopped' || s.status === 'stopped' || s.status === 'ended') continue;
+      const rows = computeDues(s, byClient[s.client_id] || [], t, { frozenFrom: s.status === 'frozen' ? frBy[s.client_id] || t : null });
+      const firstUnpaid = rows.find((r) => ['late', 'due', 'partial', 'upcoming'].includes(r.status));
+      for (const r of rows) {
+        const keep = ['late', 'due', 'partial'].includes(r.status) || r === firstUnpaid || r.due_date >= prevMonth || (r.status === 'upcoming');
+        if (!keep || (r.status === 'upcoming' && r !== firstUnpaid && r.due_date > addDays(t, 40))) continue;
+        items.push({ client_id: s.client_id, name: s.name, phone: s.phone, store_name: s.store_name, logo: s.logo, subscription_id: s.id, frozen: s.status === 'frozen',
+          ...r, payable: r === firstUnpaid && r.status !== 'frozen' });
+      }
+    }
+    items.sort((a, b) => a.due_date.localeCompare(b.due_date) || a.name.localeCompare(b.name, 'ar'));
+    return json({ today: t, items });
+  },
   // ---------------- Upcoming payments ----------------
   'GET /api/payments/upcoming': async (ctx) => {
     need(ctx, 'payments.view');

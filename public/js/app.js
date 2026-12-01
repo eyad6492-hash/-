@@ -19,6 +19,7 @@ const ROUTES = [
   ['/subscriptions', () => import('./pages/subscriptions.js')],
   ['/payments', () => import('./pages/payments.js')],
   ['/payments/upcoming', () => import('./pages/payments-upcoming.js')],
+  ['/dues', () => import('./pages/dues.js')],
   ['/payments/register', () => import('./pages/payments-register.js')],
   ['/payment/:id', () => import('./pages/payments-register.js')],
   ['/checklist', () => import('./pages/checklist.js')],
@@ -65,6 +66,7 @@ const MENU = [
   { href: '#/followup', label: 'المتابعة اليومية', ic: 'calendarCheck', perm: 'followups.manage' },
   { href: '#/tasks', label: 'المهام', ic: 'checkCircle', perm: 'tasks.manage' },
   { href: '#/subscriptions', label: 'الاشتراكات', ic: 'subs', perm: 'clients.view' },
+  { href: '#/dues', label: 'المستحقات', ic: 'receipt', perm: 'payments.view' },
   { href: '#/payments/register', label: 'تسجيل الدفعات', ic: 'banknote', perm: 'payments.view' },
   { href: '#/payments/upcoming', label: 'الدفعات القادمة', ic: 'wallet', perm: 'payments.view' },
   { href: '#/payments', label: 'المدفوعات والتحصيل', ic: 'coins', perm: 'payments.view' },
@@ -133,6 +135,7 @@ async function quickActions() {
     { ic: 'calendarCheck', c: 'qc-pink', l: 'ابدأ مراجعة اليوم', href: '#/followup?start=1', perm: 'followups.manage' },
     { ic: 'wallet', c: 'qc-gold', l: 'الدفعات القادمة', href: '#/payments/upcoming', perm: 'payments.view' },
     { ic: 'sparkles', c: 'qc-cyan', l: 'عميل تجربة', act: 'trial', perm: 'clients.create' },
+    { ic: 'receipt', c: 'qc-green', l: 'المستحقات — تم الدفع', href: '#/dues', perm: 'payments.view' },
     { ic: 'user_plus', c: 'qc-purple', l: 'إضافة عميل', act: 'client', perm: 'clients.create' },
     { ic: 'coins', c: 'qc-gold', l: 'تسجيل دفعة', act: 'payment', perm: 'payments.create' },
     { ic: 'bars', c: 'qc-blue', l: 'تقرير سريع', href: '#/reports/new', perm: 'reports.create' },
@@ -150,6 +153,7 @@ async function quickActions() {
   if (r.href) return go(r.href);
   const F = await import('./forms.js');
   if (r.act === 'trial') { const T = await import('./pages/trials.js'); const t = await T.trialForm(); if (t?.id) go(`#/trials/${t.id}`); return; }
+  if (r.act === 'client') { const c = await F.quickClientForm(); if (c?.id) { go(`#/clients/${c.id}`); if (c.more) setTimeout(async () => { const d = await get(`/api/clients/${c.id}`); if (await F.clientForm(d.client)) refresh(); }, 600); } return; }
   const done = await ({ client: F.clientForm, payment: F.paymentForm, task: F.taskForm, campaign: F.campaignForm }[r.act])({});
   if (done) { if (r.act === 'client' && done.id) go(`#/clients/${done.id}`); else refresh(); }
 }

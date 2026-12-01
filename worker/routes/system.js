@@ -51,7 +51,7 @@ export const systemRoutes = {
     const subs = cur.map((c) => c.sub).filter(Boolean);
     const ms = monthStart(t);
     const one = async (sql, ...a) => (await db.prepare(sql).bind(...a).first()) || {};
-    const collected = money ? (await one('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date >= ? AND date <= ?', ms, t)).v : null;
+    const collected = money ? (await one('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date >= ? AND date <= ? AND voided_at IS NULL', ms, t)).v : null;
     const billed = money ? (await one('SELECT COALESCE(SUM(amount),0) v FROM subscriptions WHERE start_date >= ? AND start_date <= ?', ms, t)).v : null;
     const tasksToday = (await one("SELECT COUNT(*) n FROM tasks WHERE due_date = ? AND status NOT IN ('done','cancelled')", t)).n;
     const tasksLate = (await one("SELECT COUNT(*) n FROM tasks WHERE due_date < ? AND status NOT IN ('done','cancelled')", t)).n;
@@ -139,8 +139,8 @@ export const systemRoutes = {
       .map((c) => ({ id: c.id, name: c.name, store_name: c.store_name, logo: c.logo, platforms: c.platforms, campaigns: c.campaigns_active }));
     const { results: tasks } = await db.prepare("SELECT t.id, t.title, t.priority, t.due_date, t.client_id, c.name client_name FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.due_date <= ? AND t.status NOT IN ('done','cancelled') ORDER BY t.due_date, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 30").bind(t).all();
     const followedToday = (await one('SELECT COUNT(DISTINCT client_id) n FROM followups WHERE date = ?', t)).n;
-    const recvToday = money ? (await one('SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE date = ?', t)) : null;
-    const { results: recent } = money ? await db.prepare('SELECT p.id, p.amount, p.date, p.has_receipt, p.client_id, c.name client_name, c.logo FROM payments p JOIN clients c ON c.id = p.client_id ORDER BY p.created_at DESC LIMIT 6').all() : { results: [] };
+    const recvToday = money ? (await one('SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE date = ? AND voided_at IS NULL', t)) : null;
+    const { results: recent } = money ? await db.prepare('SELECT p.id, p.amount, p.date, p.has_receipt, p.client_id, c.name client_name, c.logo FROM payments p JOIN clients c ON c.id = p.client_id WHERE p.voided_at IS NULL ORDER BY p.created_at DESC LIMIT 6').all() : { results: [] };
     stats.received_today = recvToday?.v ?? null; stats.received_today_count = recvToday?.n ?? null;
     stats.payments_due_today = money ? up.filter((r) => r.status === 'due').length : null;
     const upcoming = up.filter((r) => r.next_due && r.status !== 'frozen').slice(0, 8).map((r) => ({ client_id: r.client_id, name: r.name, next_due: r.next_due, days_to_due: r.days_to_due, amount_due: r.status === 'late' ? r.owed_now || r.amount_due : r.amount_due, status: r.status }));
@@ -157,7 +157,7 @@ export const systemRoutes = {
     const series = async (sql, ...a) => { const m = {}; for (const r of (await db.prepare(sql).bind(...a).all()).results) m[r.b] = r.v; return labels.map((l) => m[l] || 0); };
     const out = { from, to, unit, range, labels };
     if (can(ctx, 'payments.view')) {
-      out.collected = await series(`SELECT ${k('date')} b, SUM(amount) v FROM payments WHERE date BETWEEN ? AND ? GROUP BY b`, from, to);
+      out.collected = await series(`SELECT ${k('date')} b, SUM(amount) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL GROUP BY b`, from, to);
       out.billed = await series(`SELECT ${k('start_date')} b, SUM(amount) v FROM subscriptions WHERE start_date BETWEEN ? AND ? GROUP BY b`, from, to);
       let cum = 0; out.outstanding = labels.map((_, i) => (cum += out.billed[i] - out.collected[i], Math.max(cum, 0)));
     }
@@ -175,8 +175,8 @@ export const systemRoutes = {
     // previous-period comparison
     const len = diffDays(from, to) + 1, pFrom = addDays(from, -len), pTo = addDays(from, -1);
     if (can(ctx, 'payments.view')) {
-      const a = await db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ?').bind(from, to).first();
-      const b = await db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ?').bind(pFrom, pTo).first();
+      const a = await db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL').bind(from, to).first();
+      const b = await db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL').bind(pFrom, pTo).first();
       out.compare = { current: a.v, previous: b.v, prev_from: pFrom, prev_to: pTo };
     }
     return json(out);
@@ -386,7 +386,7 @@ export const systemRoutes = {
     const kind = ctx.params.kind, db = ctx.env.DB;
     let rows;
     if (kind === 'clients') rows = (await loadClientsDerived(ctx, '')).map((c) => ({ الاسم: c.name, المتجر: c.store_name, الجوال: c.phone, البريد: c.email, النشاط: c.business_type, الحالة: c.status_display, المنصات: c.platforms.join(' / '), 'بداية الاشتراك': c.sub?.start_date, 'نهاية الاشتراك': c.sub?.end_date, 'قيمة الاشتراك': c.sub?.amount, المدفوع: c.sub?.paid, المتبقي: c.sub?.remaining }));
-    else if (kind === 'payments') rows = (await db.prepare('SELECT p.date التاريخ, c.name العميل, p.amount المبلغ, p.method الطريقة, p.type النوع, p.period الفترة, p.reference المرجع, p.notes ملاحظات FROM payments p JOIN clients c ON c.id = p.client_id ORDER BY p.date DESC').all()).results;
+    else if (kind === 'payments') rows = (await db.prepare('SELECT p.date التاريخ, c.name العميل, p.amount المبلغ, p.method الطريقة, p.type النوع, p.period الفترة, p.reference المرجع, p.notes ملاحظات FROM payments p JOIN clients c ON c.id = p.client_id WHERE p.voided_at IS NULL ORDER BY p.date DESC').all()).results;
     else if (kind === 'campaigns') rows = (await db.prepare('SELECT c.name العميل, k.name الحملة, k.platform المنصة, k.status الحالة, k.spend المصروف, k.impressions المشاهدات, k.clicks النقرات, k.orders الطلبات, k.sales المبيعات FROM campaigns k JOIN clients c ON c.id = k.client_id').all()).results;
     else if (kind === 'tasks') rows = (await db.prepare('SELECT t.title المهمة, c.name العميل, t.due_date الاستحقاق, t.priority الأولوية, t.status الحالة FROM tasks t LEFT JOIN clients c ON c.id = t.client_id').all()).results;
     else throw bad('نوع تصدير غير معروف');

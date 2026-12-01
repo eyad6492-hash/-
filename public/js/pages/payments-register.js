@@ -1,5 +1,5 @@
-import { html, icon, mount, money, moneyText, n, logo, date, dateTime, empty, toast, confirmBox, debounce, sel, sheet } from '../ui.js';
-import { get, put, del, lookups } from '../api.js';
+import { html, icon, mount, money, moneyText, n, logo, date, dateTime, empty, toast, confirmBox, debounce, sel, sheet, formSheet, field, inp } from '../ui.js';
+import { get, put, del, post, lookups } from '../api.js';
 import { can, setTitle, go, refresh } from '../app.js';
 import { PAY_METHODS, PAY_TYPES, dueLabel, addDays } from '../shared.js';
 import { paymentForm, today } from '../forms.js';
@@ -22,7 +22,7 @@ export default async function registerPage(main, params, query, stale) {
   if (stale()) return;
   if (query.client) clientF = query.client;
   const weekStart = addDays(t, -6), monthStart = t.slice(0, 8) + '01';
-  const sum = (a) => a.reduce((s, p) => s + p.amount, 0);
+  const sum = (a) => a.reduce((s, p) => s + (p.voided_at ? 0 : p.amount), 0);
   const todayL = items.filter((p) => p.date === t), weekL = items.filter((p) => p.date >= weekStart), monthL = items.filter((p) => p.date >= monthStart);
   const months = [...new Set(items.map((p) => p.date.slice(0, 7)))];
   const norm = (x) => String(x || '').replace(/\D/g, '').replace(/^966/, '0');
@@ -51,7 +51,7 @@ export default async function registerPage(main, params, query, stale) {
     main.querySelector('[data-total]').innerHTML = `الإجمالي: ${String(money(sum(r), 0))}`;
     mount(main.querySelector('[data-list]'), r.length ? r.map((p) => {
       const cd = p.client_due;
-      return html`<a class="pay-row" href="#/payment/${p.id}" style="color:inherit">
+      return html`<a class="pay-row ${p.voided_at ? 'voided' : ''}" href="#/payment/${p.id}" style="color:inherit">${p.voided_at ? html`<span class="badge b-gray" style="justify-self:start">ملغاة — لا تُحتسب</span>` : ''}
         <div class="row">${logo({ name: p.client_name, logo: p.logo }, 'sm')}<div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${p.client_name}</b><span class="xs muted ltr">${p.client_phone || ''}</span></div>
           <div style="text-align:left"><b style="font-size:16px;color:#4ade80">${money(p.amount)}</b>${p.has_receipt ? html`<div class="xs" style="color:var(--cyan)">${icon('image', 'sm')} حوالة</div>` : ''}</div></div>
         <div class="pay-grid">
@@ -94,7 +94,9 @@ async function paymentDetail(main, id, stale) {
     <div class="section card"><div class="section-head"><h3>${icon('image', 'sm')} صورة الحوالة</h3>${d.receipt ? html`<span class="xs muted">${Math.round(d.receipt.size / 1024)} KB • ${dateTime(d.receipt.uploaded_at)}</span>` : ''}</div>
       ${d.receipt ? html`<a href="/api/payments/${p.id}/receipt" target="_blank" rel="noopener"><img class="receipt-img" src="/api/payments/${p.id}/receipt" alt="صورة الحوالة"></a>` : html`<p class="muted small" style="margin:0">لا توجد صورة مرفقة.</p>`}
       ${can('payments.create') ? html`<div class="grid-2" style="margin-top:10px"><label class="btn sm ghost">${icon('upload', 'sm')} ${d.receipt ? 'استبدال الصورة' : 'إرفاق صورة'}<input type="file" accept="image/*" hidden data-rup></label>${d.receipt ? html`<button class="btn sm danger" data-rdel>${icon('trash', 'sm')} حذف الصورة</button>` : ''}</div>` : ''}</div>
-    ${can('payments.create') ? html`<div class="grid-3" style="margin-top:12px"><button class="btn ghost" data-edit>${icon('edit', 'sm')} تعديل</button><a class="btn ghost" href="#/clients/${p.client_id}?tab=payments">${icon('user', 'sm')} ملف العميل</a><button class="btn danger" data-del>${icon('trash', 'sm')} حذف</button></div>` : ''}
+    ${p.voided_at ? html`<div class="section card" style="border-color:rgba(244,63,94,.4)"><b>هذه الدفعة ملغاة</b> <span class="xs muted">${dateTime(p.voided_at)}${p.void_reason ? ` — ${p.void_reason}` : ''}</span><div class="xs muted">باقية في السجل ولا تُحتسب في المستحقات أو المجاميع.</div></div>` : ''}
+    ${can('payments.create') ? html`<div class="grid-3" style="margin-top:12px"><button class="btn ghost" data-edit>${icon('edit', 'sm')} تعديل</button><a class="btn ghost" href="#/clients/${p.client_id}?tab=dues">${icon('user', 'sm')} ملف العميل</a>
+      ${p.voided_at ? html`<button class="btn success" data-restore>${icon('rotate', 'sm')} استعادة</button>` : html`<button class="btn danger" data-void>${icon('x', 'sm')} إلغاء التسجيل</button>`}</div>` : ''}
     <div class="section card"><div class="section-head"><h3>سجل التعديلات</h3></div><div class="stack">${d.history.length ? d.history.map((h) => html`<div class="small" style="border-bottom:1px solid var(--border);padding:6px 0"><b>${h.action}</b> <span class="xs muted">• ${dateTime(h.created_at)} • ${h.user_name}</span>${h.details ? html`<div class="xs muted" style="word-break:break-word">${h.details}</div>` : ''}</div>`) : html`<p class="muted small" style="margin:0">—</p>`}</div></div>
   </div>`);
   main.querySelector('[data-rup]')?.addEventListener('change', async (e) => {
@@ -105,6 +107,13 @@ async function paymentDetail(main, id, stale) {
     try {
       if (e.target.closest('[data-rdel]') && await confirmBox('حذف صورة الحوالة؟ تبقى الدفعة وسجلها كما هي.', { danger: true, ok: 'حذف الصورة' })) { await del(`/api/payments/${p.id}/receipt`); toast('تم حذف الصورة'); return refresh(); }
       if (e.target.closest('[data-edit]')) { if (await paymentForm({ payment: p })) refresh(); return; }
+      if (e.target.closest('[data-void]')) {
+        const r = await formSheet({ title: 'إلغاء تسجيل الدفعة', submit: 'إلغاء التسجيل', body: html`<p class="small" style="margin:0">ستبقى الدفعة (${moneyText(p.amount)} — ${date(p.date)}) في السجل مع علامة «ملغاة»، ولن تُحتسب. يعود الاستحقاق غير مدفوع. يمكنك استعادتها لاحقًا.</p>${field('السبب (اختياري)', inp('reason', '', { ph: 'سُجّلت بالخطأ' }))}`,
+          onSubmit: (d) => post(`/api/payments/${p.id}/void`, d) });
+        if (r) { toast('أُلغي تسجيل الدفعة — باقية في السجل'); refresh(); }
+        return;
+      }
+      if (e.target.closest('[data-restore]')) { await post(`/api/payments/${p.id}/restore`, {}); toast('تمت استعادة الدفعة'); return refresh(); }
       if (e.target.closest('[data-del]') && await confirmBox(`حذف دفعة ${moneyText(p.amount)} من ${p.client_name} نهائيًا؟`, { danger: true, ok: 'حذف' })) { await del(`/api/payments/${p.id}`); toast('تم حذف الدفعة'); go('#/payments/register'); }
     } catch (err) { toast(err.message, 'err'); }
   });

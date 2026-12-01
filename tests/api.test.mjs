@@ -685,6 +685,76 @@ async function main() {
     const u = Object.fromEntries(g.usedMetrics(c).map((m) => [m.key, m.value])); assert.equal(u.cpc, 0.5); assert.equal(u.ctr, 2);
   });
 
+  console.log('\nv1.9 — دورة الاشتراك المستقلة عن تاريخ الدفع والمستحقات');
+  let ah, ahSub;
+  const ms = today.slice(0, 8) + '01';  // first of this month
+  const prevM = addD(ms, -1).slice(0, 8) + '01';
+  await test('إضافة عميل بالحد الأدنى تنشئ الدورة الشهرية تلقائيًا', async () => {
+    ah = ok(await owner('POST', '/api/clients', { name: 'أحمد (دورة)', phone: '0501112222', ad_goal: 'sales', start_date: prevM, subscription: { sub_type: 'open', monthly_amount: 2500, start_date: prevM } }), 'c').id;
+    const d = ok(await owner('GET', `/api/clients/${ah}`), 'g'); ahSub = d.client.sub.id;
+    assert.deepEqual(d.dues.slice(0, 2).map((r) => r.due_date), [prevM, ms]);
+    assert.equal(d.dues[0].status, 'late'); assert.ok(['due', 'late'].includes(d.dues[1].status) || d.dues[1].due_date > today);
+  });
+  await test('الدفع المتأخر يُسجَّل بتاريخه الفعلي ولا يغيّر الاستحقاق القادم', async () => {
+    const lateDate = addD(prevM, 2) <= today ? addD(prevM, 2) : today;
+    ok(await owner('POST', `/api/clients/${ah}/payments`, { amount: 2500, date: lateDate, client_key: 'v19-a' }), 'pay');
+    const d = ok(await owner('GET', `/api/clients/${ah}`), 'g');
+    const r0 = d.dues.find((r) => r.due_date === prevM); assert.equal(r0.status, 'paid'); assert.equal(r0.paid_date, lateDate);
+    assert.equal(d.client.sub.next_due, ms, 'next due stays on the cycle, not payment date + 1 month');
+    assert.equal(d.payments[0].prev_due_date, prevM, 'payment linked to the month it belongs to');
+  });
+  await test('الدفع المبكر للشهر القادم يغطيه ويظهر الذي يليه', async () => {
+    ok(await owner('POST', `/api/clients/${ah}/payments`, { amount: 2500, date: today, client_key: 'v19-b' }), 'pay2');
+    ok(await owner('POST', `/api/clients/${ah}/payments`, { amount: 2500, date: today, client_key: 'v19-c' }), 'pay3 early');
+    const d = ok(await owner('GET', `/api/clients/${ah}`), 'g');
+    const nextM = addD(addD(ms, 32).slice(0, 8) + '01', 0);
+    assert.equal(d.dues.find((r) => r.due_date === nextM).status, 'paid');
+    assert.equal(d.client.sub.next_due, addD(addD(nextM, 32).slice(0, 8) + '01', 0));
+  });
+  await test('إلغاء تسجيل دفعة يُبقيها في السجل ويعيد الاستحقاق غير مدفوع', async () => {
+    const pid = ok(await owner('GET', `/api/clients/${ah}`), 'g').payments[0].id;
+    ok(await owner('POST', `/api/payments/${pid}/void`, { reason: 'سُجّلت بالخطأ' }), 'void');
+    let d = ok(await owner('GET', `/api/clients/${ah}`), 'g');
+    assert.ok(d.payments.find((p) => p.id === pid).voided_at, 'kept in log'); assert.equal(d.payments.length, 3);
+    const nextM = addD(ms, 32).slice(0, 8) + '01'; assert.equal(d.client.sub.next_due, nextM);
+    const det = ok(await owner('GET', `/api/payments/${pid}`), 'det'); assert.ok(det.history.some((h) => h.action === 'إلغاء تسجيل دفعة'));
+    const dash = ok(await owner('GET', '/api/dashboard'), 'dash');
+    ok(await owner('POST', `/api/payments/${pid}/restore`, {}), 'restore');
+    d = ok(await owner('GET', `/api/clients/${ah}`), 'g'); assert.equal(d.client.sub.next_due, addD(nextM, 32).slice(0, 8) + '01');
+    const dash2 = ok(await owner('GET', '/api/dashboard'), 'dash2'); assert.equal(Math.round(dash2.stats.received_today - dash.stats.received_today), 2500, 'voided excluded from totals');
+  });
+  await test('تعديل مبلغ/تاريخ دفعة لا يغيّر دورة الاشتراك', async () => {
+    const d0 = ok(await owner('GET', `/api/clients/${ah}`), 'g'); const before = d0.client.sub.next_due;
+    const p = d0.payments.find((x) => x.prev_due_date === prevM);
+    ok(await owner('PUT', `/api/payments/${p.id}`, { amount: 2500, date: addD(prevM, 4) <= today ? addD(prevM, 4) : today }), 'edit');
+    const d = ok(await owner('GET', `/api/clients/${ah}`), 'g'); assert.equal(d.client.sub.next_due, before);
+  });
+  await test('قائمة المستحقات: غير مدفوع / متأخر / مدفوع، وزر الدفع على أقدم مستحق فقط', async () => {
+    const cid = ok(await owner('POST', '/api/clients', { name: 'بدون دفع', subscription: { sub_type: 'open', monthly_amount: 1000, start_date: prevM } }), 'c').id;
+    const items = ok(await owner('GET', '/api/dues'), 'dues').items.filter((x) => x.client_id === cid);
+    assert.equal(items[0].due_date, prevM); assert.equal(items[0].status, 'late'); assert.equal(items[0].payable, true);
+    assert.ok(items.slice(1).every((x) => !x.payable), 'only the oldest unpaid is payable');
+    const all = ok(await owner('GET', '/api/dues'), 'dues').items; const mine = all.filter((x) => x.client_id === ah);
+    assert.ok(mine.some((x) => x.status === 'paid' && x.paid_date)); assert.equal(mine.filter((x) => x.payable).length, 1);
+  });
+  await test('إيقاف الاشتراك يخرجه من المستحقات، والتجميد يوقف الاستحقاقات', async () => {
+    const c1 = ok(await owner('POST', '/api/clients', { name: 'موقوف دورة', subscription: { sub_type: 'open', monthly_amount: 900, start_date: prevM } }), 'c').id;
+    ok(await owner('POST', `/api/clients/${c1}/stop`, {}), 'stop');
+    assert.ok(!ok(await owner('GET', '/api/dues'), 'd').items.some((x) => x.client_id === c1));
+    const c2 = ok(await owner('POST', '/api/clients', { name: 'مجمد دورة', subscription: { sub_type: 'open', monthly_amount: 900, start_date: ms } }), 'c').id;
+    ok(await owner('POST', `/api/clients/${c2}/freeze`, { start_date: ms }), 'freeze');
+    const fr = ok(await owner('GET', '/api/dues'), 'd').items.filter((x) => x.client_id === c2);
+    assert.ok(fr.every((x) => x.status === 'frozen' && !x.payable));
+  });
+  await test('موعد محدد يدويًا يتقدم بالدورة عند الدفع وليس بتاريخ الدفع', async () => {
+    const c = ok(await owner('POST', '/api/clients', { name: 'موعد يدوي', subscription: { sub_type: 'open', monthly_amount: 500, start_date: prevM, pay_day: 10, first_due_date: addD(prevM, 9) } }), 'c').id;
+    const sid = ok(await owner('GET', `/api/clients/${c}`), 'g').client.sub.id;
+    ok(await owner('PUT', `/api/subscriptions/${sid}/next-due`, { date: addD(ms, 9) }), 'override');
+    ok(await owner('POST', `/api/clients/${c}/payments`, { amount: 500, date: today }), 'pay');
+    const nd = ok(await owner('GET', `/api/clients/${c}`), 'g').client.sub.next_due;
+    assert.equal(nd, addD(addD(ms, 32).slice(0, 8) + '01', 9));
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);

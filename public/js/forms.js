@@ -121,17 +121,17 @@ export async function paymentForm({ client_id, payment, remaining, amount_due, n
     const s = info?.sub, c = info?.client;
     if (!s || c?.billing_model === 'commission') return html`<p class="xs muted" style="margin:0">${c?.billing_model === 'commission' ? 'عميل بنظام نسبة — لا يوجد موعد دفعة ثابت.' : info ? 'لا يوجد اشتراك حالي لهذا العميل — أضف اشتراكًا لتحديد موعد الدفعة القادمة.' : ''}</p>`;
     const manual = !!s.billing?.manual;
-    const mode = manual || !s.billing?.monthly && !s.billing?.amount_unset ? 'days' : 'auto';
+    const mode = !s.billing?.monthly && !s.billing?.amount_unset && !manual ? 'days' : 'auto';
     const days = info.lastDays || s.billing?.cycle_days || 30;
     const autoTxt = s.billing?.cycle_days ? `كل ${s.billing.cycle_days} يوم` : s.billing?.pay_day ? `يوم ${s.billing.pay_day} من كل شهر` : 'حسب جدول الاشتراك';
     const at = c.pay_alert_time || state.settings.default_alert_time || '09:00';
     const before = c.pay_alert_enabled ? (c.pay_alert_days ?? 1) : 1;
-    return html`<fieldset class="nd"><legend>${icon('calendar', 'sm')} موعد الدفعة القادمة</legend>
+    return html`<details class="nd-adv" ${mode !== 'auto' ? raw('open') : ''}><summary class="small muted" style="cursor:pointer;padding:4px 0">الاستحقاق القادم: يبقى حسب دورة الاشتراك (${autoTxt}) — خيارات متقدمة</summary><fieldset class="nd"><legend>${icon('calendar', 'sm')} موعد الدفعة القادمة</legend>
       <input type="hidden" name="next_due_mode" value="${mode}">
       <div class="seg" style="display:flex" data-nd-mode>
+        ${s.billing?.monthly || s.billing?.amount_unset ? html`<button type="button" class="grow ${mode === 'auto' ? 'active' : ''}" data-m="auto">حسب الدورة</button>` : ''}
         <button type="button" class="grow ${mode === 'days' ? 'active' : ''}" data-m="days">بعد عدد أيام</button>
-        <button type="button" class="grow ${mode === 'date' ? 'active' : ''}" data-m="date">تاريخ محدد</button>
-        ${!manual && (s.billing?.monthly || s.billing?.amount_unset) ? html`<button type="button" class="grow ${mode === 'auto' ? 'active' : ''}" data-m="auto">تلقائي</button>` : ''}</div>
+        <button type="button" class="grow ${mode === 'date' ? 'active' : ''}" data-m="date">تاريخ محدد</button></div>
       <div data-nd="days" class="${mode === 'days' ? '' : 'hidden'}" style="margin-top:10px">
         <div class="chips" style="flex-wrap:wrap" data-day-chips>${DAY_CHIPS.map((n) => html`<button type="button" class="chip ${n === days ? 'active' : ''}" data-days="${n}">${n} يوم</button>`)}
           <label class="row" style="gap:6px;align-items:center"><span class="small muted">أو</span><input type="number" name="next_due_days" min="1" max="365" value="${days}" style="width:90px;min-height:38px;padding:4px 10px"><span class="small muted">يوم</span></label></div></div>
@@ -144,7 +144,7 @@ export async function paymentForm({ client_id, payment, remaining, amount_due, n
           <label class="field"><span>التنبيه قبل الموعد</span>${sel('alert_days', [{ v: 0, l: 'يوم الاستحقاق فقط' }, { v: 1, l: 'قبل يوم' }, { v: 2, l: 'قبل يومين' }, { v: 3, l: 'قبل 3 أيام' }, { v: 5, l: 'قبل 5 أيام' }, { v: 7, l: 'قبل 7 أيام' }], before)}</label>
           <label class="field"><span>وقت التنبيه</span>${inp('alert_time', at, { type: 'time' })}</label></div>
         <p class="xs muted" style="margin:6px 0 0">يصلك تنبيه قبل الموعد، ويوم الاستحقاق، وتذكير إذا تأخر العميل حتى تسجّل الدفعة.</p></div>
-    </fieldset>`;
+    </fieldset></details>`;
   };
   return formSheet({
     title: 'تسجيل دفعة جديدة',
@@ -560,5 +560,62 @@ export async function vaultForm(entry = {}, client_id) {
       </div>${field('ملاحظات (مشفرة)', ta('notes', entry.secret?.notes, '', 2))}
       <p class="muted xs" style="margin:0">${icon('lock', 'sm')} تُشفّر بيانات الدخول بـ AES-256-GCM على الخادم ولا تظهر في التقارير أو السجلات.</p>`,
     onSubmit: async (d) => { const r = editing ? await put(`/api/vault/${entry.id}`, d) : await post('/api/vault', d); toast('تم الحفظ في الخزنة'); return r; },
+  });
+}
+
+// ======================= v1.9: quick add client + one-tap «تم الدفع» =======================
+/** Minimal «إضافة عميل»: the monthly cycle is created automatically from the start date. */
+export function quickClientForm() {
+  return formSheet({
+    title: 'إضافة عميل', submit: 'إضافة العميل',
+    body: html`<div class="form-grid cols-2">
+      ${field('اسم العميل *', inp('name', '', { req: true }))}${field('رقم الجوال', inp('phone', '', { type: 'tel', ph: '05xxxxxxxx' }))}
+      ${field('اسم النشاط أو المتجر', inp('store_name', ''))}${field('قيمة الاشتراك الشهري (ر.س)', inp('monthly', '', { type: 'number', step: 'any', min: 0, ph: 'مثال: 2500' }))}
+      ${field('تاريخ بداية العمل', inp('start', today(), { type: 'date', req: true }))}</div>
+      <div class="field"><span>هدف الاشتراك</span><input type="hidden" name="ad_goal" value="">
+        <div class="chips" style="flex-wrap:wrap" data-qgoal>${['views', 'traffic', 'whatsapp', 'sales', 'clicks', 'other'].map((k) => html`<button type="button" class="chip" data-g="${k}">${GOALS[k]}</button>`)}</div></div>
+      <p class="xs muted" style="margin:0" data-cycle-hint>تُنشأ دورة الاشتراك الشهرية تلقائيًا: أول استحقاق يوم البداية ثم في نفس اليوم من كل شهر.</p>
+      <label class="check"><input type="checkbox" name="more"> فتح باقي التفاصيل بعد الإضافة (روابط، تصنيفات، ملاحظات…)</label>`,
+    onMount: (el, _c, form) => {
+      el.querySelector('[data-qgoal]').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; const on = form.ad_goal.value !== b.dataset.g; form.ad_goal.value = on ? b.dataset.g : ''; el.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('active', on && x === b)); });
+      const hint = () => { const d = form.start.value; if (!d) return; const day = Number(d.slice(8)); el.querySelector('[data-cycle-hint]').textContent = `الاستحقاقات: ${date(d)} ثم يوم ${day} من كل شهر — تلقائيًا بدون إدخال يدوي.`; };
+      form.start.addEventListener('input', hint); hint();
+    },
+    onSubmit: async (d) => {
+      const m = Number(d.monthly) > 0 ? Number(d.monthly) : null;
+      const r = await post('/api/clients', { name: d.name, phone: d.phone, store_name: d.store_name, start_date: d.start, ad_goal: d.ad_goal || null,
+        subscription: { sub_type: 'open', monthly_amount: m, start_date: d.start, first_due_date: d.start, pay_day: Number(d.start.slice(8)), billing_mode: 'advance' } });
+      invalidate('clients'); toast('تمت إضافة العميل وإنشاء دورة الاشتراك');
+      return { ...r, more: !!d.more };
+    },
+  });
+}
+
+/** «تم الدفع» for one due period: amount + actual payment date, one confirm. The cycle never changes. */
+export function quickPay(row, { clientName } = {}) {
+  const t = today();
+  const amount = row.remaining ?? row.amount ?? '';
+  return formSheet({
+    title: 'تسجيل الدفع', submit: 'تأكيد الدفع',
+    body: html`<div class="card flat" style="padding:10px 12px"><b>${clientName || row.name}</b>
+        <div class="small muted">استحقاق ${date(row.due_date)}${row.period_end ? ` (الفترة حتى ${date(row.period_end)})` : ''}${row.paid ? ` • مدفوع سابقًا ${moneyText(row.paid)}` : ''}</div></div>
+      ${field('المبلغ (ر.س)', inp('amount', amount, { type: 'number', step: 'any', min: 0, req: true }))}
+      <div class="field"><span>تاريخ الدفع الفعلي</span>
+        <div class="chips" data-pd>${[['اليوم', t], ['أمس', addDays(t, -1)], ...(row.due_date <= t && row.due_date !== t && row.due_date !== addDays(t, -1) ? [['يوم الاستحقاق', row.due_date]] : [])].map(([l, v], i) => html`<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-v="${v}">${l}</button>`)}</div>
+        ${inp('date', t, { type: 'date', req: true, attrs: `max="${t}"` })}</div>
+      ${field('ملاحظة (اختياري)', inp('notes', '', { ph: 'مثال: تحويل بنكي' }))}
+      <p class="xs muted" style="margin:0">لا يتغير موعد الاستحقاق القادم بتاريخ الدفع — يبقى حسب دورة الاشتراك.</p>`,
+    onMount: (el, _c, form) => {
+      form.dataset.key = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
+      el.querySelector('[data-pd]').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b) return; form.date.value = b.dataset.v; el.querySelectorAll('[data-pd] [data-v]').forEach((x) => x.classList.toggle('active', x === b)); });
+      form.date.addEventListener('input', () => el.querySelectorAll('[data-pd] [data-v]').forEach((x) => x.classList.toggle('active', x.dataset.v === form.date.value)));
+    },
+    onSubmit: async (d, _el, form) => {
+      if (!(Number(d.amount) > 0)) throw new Error('أدخل المبلغ');
+      const r = await post(`/api/clients/${row.client_id}/payments`, { amount: d.amount, date: d.date, notes: d.notes, type: 'subscription', next_due_mode: 'auto', client_key: form.dataset.key });
+      invalidate('clients');
+      toast(`✓ تم تسجيل الدفع${r.next_due ? ` — الاستحقاق القادم ${date(r.next_due)}` : ''}`);
+      return r;
+    },
   });
 }

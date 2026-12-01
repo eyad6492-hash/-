@@ -3,7 +3,7 @@ import { get, put, lookups } from '../api.js';
 import { can, setTitle, go } from '../app.js';
 import { CLIENT_STATUS, PLATFORMS } from '../shared.js';
 import { GOALS } from '../goals.js';
-import { clientForm } from '../forms.js';
+import { clientForm, quickClientForm, quickPay } from '../forms.js';
 
 export const STATUS_BADGE = { active: 'b-green', expiring: 'b-gold', expired: 'b-red', stopped: 'b-gray', frozen: 'b-blue', late: 'b-red', partial: 'b-gold', renewal: 'b-purple', former: 'b-gray' };
 export const statusBadge = (k) => html`<span class="badge ${STATUS_BADGE[k] || 'b-gray'}">${CLIENT_STATUS[k] || k}</span>`;
@@ -19,7 +19,8 @@ export function clientRow(c, extra = '') {
       <div class="it-sub">${[c.store_name, c.business_type, c.ad_goal ? '🎯 ' + GOALS[c.ad_goal] : null, (c.platforms || []).join(' / ')].filter(Boolean).join(' • ') || '—'}</div>
       <div class="xs muted" style="margin-top:2px">${c.tenure ? html`<span style="color:var(--cyan)">${icon('clock', 'sm')} ${c.tenure.label}</span>` : ''}${c.sub ? html`${c.tenure ? ' • ' : ''}${c.sub.open ? html`مفتوح${c.sub.next_due ? ` • الدفعة ${dateShort(c.sub.next_due)}` : ''}` : html`ينتهي ${date(c.sub.end_date)}`}${c.sub.remaining > 0 ? html` • <span style="color:var(--gold)">مستحق ${money(c.sub.remaining, 0)}</span>` : ''}` : ''}</div>
     </div>
-    <div class="stack" style="gap:4px;justify-items:end">${statusBadge(c.status_display)}${extra}</div>
+    <div class="stack" style="gap:4px;justify-items:end">${statusBadge(c.status_display)}${extra}
+      ${c.sub && ['due', 'late'].includes(c.sub.pay_status) && c.billing_model !== 'commission' && can('payments.create') ? html`<button type="button" class="btn sm success qpay" data-qpay="${c.id}">${icon('check', 'sm')} تم الدفع</button>` : ''}</div>
   </a></div>`;
 }
 
@@ -91,7 +92,20 @@ export default async function clientsPage(main, _p, q, stale) {
     const qf = e.target.closest('[data-qcf]'); if (qf) { st.qc = qf.dataset.qcf; qcSummary(); draw(); return; }
     const f = e.target.closest('[data-f]');
     if (f) { st.f = f.dataset.f; main.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('active', b === f)); draw(); return; }
-    if (e.target.closest('[data-add]')) { const r = await clientForm(); if (r?.id) go(`#/clients/${r.id}`); return; }
+    if (e.target.closest('[data-add]')) {
+      const r = await quickClientForm();
+      if (r?.id) { go(`#/clients/${r.id}`); if (r.more) setTimeout(async () => { const d = await get(`/api/clients/${r.id}`); await clientForm(d.client); }, 600); }
+      return;
+    }
+    const pb = e.target.closest('[data-qpay]');
+    if (pb) {
+      e.preventDefault(); e.stopPropagation();
+      const d = await get(`/api/clients/${pb.dataset.qpay}`);
+      const row = (d.dues || []).find((x) => ['late', 'due', 'partial'].includes(x.status));
+      if (!row) { toast('لا يوجد استحقاق غير مدفوع'); return; }
+      if (await quickPay({ ...row, client_id: d.client.id, name: d.client.name })) { const fresh = (await get('/api/clients')).items; items.splice(0, items.length, ...fresh); draw(); }
+      return;
+    }
     if (e.target.closest('[data-filter]')) {
       const r = await sheet({
         title: 'تصفية العملاء',

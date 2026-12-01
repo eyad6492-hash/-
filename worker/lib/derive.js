@@ -10,9 +10,9 @@ export async function loadClientsDerived(ctx, where = '', args = []) {
   if (!clients.length) return [];
   const { results: subs } = await db.prepare('SELECT * FROM subscriptions WHERE is_current = 1').all();
   const { results: paid } = await db.prepare(
-    "SELECT subscription_id, SUM(amount) AS total, MAX(date) AS last FROM payments WHERE subscription_id IS NOT NULL AND type = 'subscription' GROUP BY subscription_id",
+    "SELECT subscription_id, SUM(amount) AS total, MAX(date) AS last FROM payments WHERE subscription_id IS NOT NULL AND type = 'subscription' AND voided_at IS NULL GROUP BY subscription_id",
   ).all();
-  const { results: lastPay } = await db.prepare('SELECT client_id, MAX(date) AS last, SUM(amount) AS total FROM payments GROUP BY client_id').all();
+  const { results: lastPay } = await db.prepare('SELECT client_id, MAX(date) AS last, SUM(amount) AS total FROM payments WHERE voided_at IS NULL GROUP BY client_id').all();
   const { results: lastFu } = await db.prepare('SELECT client_id, MAX(date) AS last FROM followups GROUP BY client_id').all();
   const { results: lastRep } = await db.prepare('SELECT client_id, MAX(created_at) AS last FROM reports GROUP BY client_id').all();
   const { results: camps } = await db.prepare("SELECT client_id, COUNT(*) AS n, SUM(CASE WHEN status IN ('optimize','rejected','stopped') THEN 1 ELSE 0 END) AS attention FROM campaigns WHERE status IN ('active','optimize','review','rejected','stopped','paused') GROUP BY client_id").all();
