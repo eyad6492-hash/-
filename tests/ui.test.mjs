@@ -207,6 +207,17 @@ try {
     await row.locator('[data-pay]').click(); await wait(400);
     await page.click('.sheet [data-pd] [data-v]:nth-child(2)'); await shot('122-quickpay');
     await page.click('.sheet [data-submit]'); await wait(1500);
+    // v2.0: receipt offer right after «تم الدفع» → receipt preview → PDF download
+    const rl = page.locator('.sheet a[href^="#/receipt/"]');
+    if (!(await rl.count())) errors.push('[receipt] no «إصدار إيصال PDF» after paying');
+    else {
+      await shot('126-receipt-offer'); await rl.first().click(); await page.waitForSelector('.rcpt', { timeout: 10000 }); await wait(800); await shot('127-receipt');
+      const txt = await page.textContent('.rcpt');
+      for (const w of ['إيصال دفع', 'عميل اختبار سريع', 'مدفوع', 'الاستحقاق القادم', 'MB-']) if (!txt.includes(w)) errors.push('[receipt] missing ' + w);
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.click('[data-dl]')]);
+      const fp = await dl.path(); const head = fs.readFileSync(fp).subarray(0, 5).toString();
+      if (head !== '%PDF-') errors.push('[receipt] download is not a PDF'); else fs.copyFileSync(fp, `${OUT}/receipt-sample.pdf`);
+    }
     const cd = await page.evaluate(async (id) => (await (await fetch(`/api/clients/${id}`)).json()), qcid);
     const first = cd.dues[0];
     if (first.status !== 'paid' || first.due_date !== startD) errors.push('[dues] first period not paid: ' + JSON.stringify(first));

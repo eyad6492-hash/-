@@ -2,7 +2,7 @@ import { HttpError, bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, ne
 import { log, need, can } from '../lib/context.js';
 import { loadClientsDerived, deriveSub } from '../lib/derive.js';
 import { addDays, addMonths, diffDays, OPEN_END } from '../lib/shim.js';
-import { PAY_METHODS, PAY_TYPES, computeDues, dueAt, defaultFirstDue } from '../../public/js/shared.js';
+import { PAY_METHODS, PAY_TYPES, SUB_TYPES, computeDues, paymentCoverage, dueAt, defaultFirstDue } from '../../public/js/shared.js';
 
 const CLIENT_STATUSES = ['active', 'stopped', 'frozen', 'former'];
 
@@ -80,6 +80,21 @@ async function currentSub(ctx, clientId) {
 async function subPaid(ctx, subId) {
   const r = await ctx.env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE subscription_id = ? AND type = 'subscription' AND voided_at IS NULL").bind(subId).first();
   return r.t;
+}
+// ---- PDF payment receipts ----
+const RECEIPT_SEQ_SQL = "UPDATE payments SET receipt_seq = (SELECT COALESCE(MAX(receipt_seq), 0) + 1 FROM payments), receipt_no = 'MB-' || printf('%05d', (SELECT COALESCE(MAX(receipt_seq), 0) + 1 FROM payments)) WHERE id = ? AND receipt_seq IS NULL";
+/** Period(s) a subscription payment settled + the next due right after it — from the subscription cycle only. */
+async function paymentCover(ctx, p) {
+  if (p.type !== 'subscription') return null;
+  const sub = p.subscription_id ? await ctx.env.DB.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(p.subscription_id).first() : await currentSub(ctx, p.client_id);
+  if (!sub) return null;
+  const { results } = await ctx.env.DB.prepare('SELECT id, amount, date, type, subscription_id, prev_due_date, voided_at, created_at FROM payments WHERE client_id = ?').bind(p.client_id).all();
+  return { sub, ...paymentCoverage(sub, results, p.id, ctx.today) };
+}
+async function saveCover(ctx, p) {
+  const cov = await paymentCover(ctx, p);
+  if (cov?.cover_from) await ctx.env.DB.prepare('UPDATE payments SET cover_from = ?, cover_to = ? WHERE id = ?').bind(cov.cover_from, cov.cover_to, p.id).run();
+  return cov;
 }
 const touch = (ctx, id) => ctx.env.DB.prepare('UPDATE clients SET updated_at = ? WHERE id = ?').bind(nowISO(), id).run();
 
@@ -414,7 +429,7 @@ export const clientRoutes = {
     }
     Object.assign(row, { prev_due_date: prevDue, next_due_date: nextDue, next_due_days: nextDue ? nextDays : null, client_key: clientKey, has_receipt: receipt ? 1 : 0, created_by: ctx.user.id });
     const ins = buildInsert('payments', row);
-    const stmts = [ctx.env.DB.prepare(ins.sql).bind(...ins.args)];
+    const stmts = [ctx.env.DB.prepare(ins.sql).bind(...ins.args), ctx.env.DB.prepare(RECEIPT_SEQ_SQL).bind(row.id)];
     if (receipt) stmts.push(ctx.env.DB.prepare('INSERT INTO payment_receipts (payment_id, mime, size, data, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?)').bind(row.id, receipt.mime, receipt.size, receipt.data, ctx.user.id, nowISO()));
     if (sub && nextDue) stmts.push(ctx.env.DB.prepare('UPDATE subscriptions SET next_due_override = ?, updated_at = ? WHERE id = ?').bind(nextDue, nowISO(), sub.id));
     if (b.alert && typeof b.alert === 'object') {
@@ -434,16 +449,18 @@ export const clientRoutes = {
       while (nd <= sub.next_due_override && k < 1200) nd = dueAt(first, pd, cyc, ++k);
       await ctx.env.DB.prepare('UPDATE subscriptions SET next_due_override = ?, updated_at = ? WHERE id = ?').bind(nd, nowISO(), sub.id).run();
     }
-    if (sub && mode === 'auto') {  // record what the automatic schedule gives after this payment
+    const cov = await saveCover(ctx, row);
+    if (sub && mode === 'auto') {  // record the next due of the client's own cycle right after this payment
       const [after] = await loadClientsDerived(ctx, 'WHERE id = ?', [c.id]);
-      if (after?.sub?.next_due) await ctx.env.DB.prepare('UPDATE payments SET next_due_date = ? WHERE id = ?').bind(after.sub.next_due, row.id).run();
-      nextDue = after?.sub?.next_due || null;
+      nextDue = (sub.next_due_override ? after?.sub?.next_due : cov?.next_due || after?.sub?.next_due) || null;
+      if (nextDue) await ctx.env.DB.prepare('UPDATE payments SET next_due_date = ? WHERE id = ?').bind(nextDue, row.id).run();
     }
     await touch(ctx, c.id);
     await log(ctx, 'تسجيل دفعة', { entity: 'payment', entity_id: row.id, client_id: c.id, details: `${amount} — ${PAY_METHODS[row.method]} — استلام ${row.date}${nextDue ? ` — الدفعة القادمة ${nextDue}${nextDays && mode === 'days' ? ` (بعد ${nextDays} يوم)` : ''}` : ''}` });
     if (nextDue && b.alert?.enabled) await log(ctx, 'جدولة تنبيه الدفعة القادمة', { entity: 'alert', entity_id: c.id, client_id: c.id, details: `${nextDue}${b.alert.days ? ` — قبلها بـ ${b.alert.days} يوم` : ''}${b.alert.time ? ` — الساعة ${b.alert.time}` : ''}` });
     if (receipt) await log(ctx, 'إرفاق صورة حوالة', { entity: 'payment', entity_id: row.id, client_id: c.id, details: `${Math.round(receipt.size / 1024)} KB` });
-    return json({ id: row.id, next_due: nextDue });
+    const rn = await ctx.env.DB.prepare('SELECT receipt_no FROM payments WHERE id = ?').bind(row.id).first();
+    return json({ id: row.id, next_due: nextDue, receipt_no: rn?.receipt_no || null });
   },
   'PUT /api/payments/:id': async (ctx) => {
     need(ctx, 'payments.create');
@@ -458,6 +475,7 @@ export const clientRoutes = {
     const changes = Object.keys(next).filter((k) => String(next[k] ?? '') !== String(p[k] ?? '')).map((k) => `${LBL[k]}: ${p[k] ?? '—'} → ${next[k] ?? '—'}`);
     const up = buildUpdate('payments', p.id, { ...next, updated_at: nowISO() });
     await ctx.env.DB.prepare(up.sql).bind(...up.args).run();
+    if (next.amount !== p.amount || next.date !== p.date || next.type !== p.type) await saveCover(ctx, { ...p, ...next });
     await log(ctx, 'تعديل دفعة', { entity: 'payment', entity_id: p.id, client_id: p.client_id, details: changes.join(' • ') || 'بدون تغيير' });
     return json({ ok: true });
   },
@@ -469,6 +487,33 @@ export const clientRoutes = {
     const { results: history } = await ctx.env.DB.prepare("SELECT action, details, user_name, created_at FROM activity_log WHERE entity = 'payment' AND entity_id = ? ORDER BY created_at DESC").bind(p.id).all();
     const [c] = await loadClientsDerived(ctx, 'WHERE id = ?', [p.client_id]);
     return json({ payment: p, receipt: r || null, history, client_due: c?.sub ? { next_due: c.sub.next_due, days_to_due: c.sub.days_to_due, pay_status: c.sub.pay_status, amount_due: c.sub.amount_due, partial: c.sub.partial } : null });
+  },
+  // Everything the PDF payment receipt shows. Numbers are permanent; the first issue date is kept.
+  'GET /api/payments/:id/receipt-doc': async (ctx) => {
+    need(ctx, 'payments.view');
+    const db = ctx.env.DB;
+    let p = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(ctx.params.id).first();
+    if (!p) throw notFound('الدفعة غير موجودة');
+    if (!p.receipt_no) await db.prepare(RECEIPT_SEQ_SQL).bind(p.id).run();
+    const cov = await paymentCover(ctx, p);
+    if (cov?.cover_from && !p.cover_from) await db.prepare('UPDATE payments SET cover_from = ?, cover_to = ? WHERE id = ?').bind(cov.cover_from, cov.cover_to, p.id).run();
+    const first = !p.receipt_issued_at;
+    if (first) await db.prepare('UPDATE payments SET receipt_issued_at = ? WHERE id = ?').bind(nowISO(), p.id).run();
+    p = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(p.id).first();
+    const c = await getClient(ctx, p.client_id);
+    const sub = cov?.sub || (p.subscription_id ? await db.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(p.subscription_id).first() : null);
+    const cycle = sub ? (sub.cycle_days ? `كل ${sub.cycle_days} يوم` : `شهري — يوم ${sub.pay_day || Number((sub.first_due_date || sub.start_date || '').slice(8)) || ''} من كل شهر`) : null;
+    if (first) await log(ctx, 'إصدار إيصال دفع', { entity: 'payment', entity_id: p.id, client_id: c.id, details: `${p.receipt_no} — ${p.amount}` });
+    return json({
+      receipt: {
+        id: p.id, receipt_no: p.receipt_no, issued_at: p.receipt_issued_at, amount: p.amount, date: p.date, method: p.method, type: p.type,
+        reference: p.reference, notes: p.notes, period: p.period, voided: !!p.voided_at,
+        cover_from: p.cover_from || cov?.cover_from || null, cover_to: p.cover_to || cov?.cover_to || null, prev_due: p.prev_due_date,
+        next_due: p.next_due_date || cov?.next_due || null, partial: !!cov?.partial,
+      },
+      client: { id: c.id, name: c.name, store_name: c.store_name, phone: c.phone, logo: c.logo, start_date: c.start_date, business_type: c.business_type },
+      sub: sub ? { type: SUB_TYPES[sub.sub_type] || 'اشتراك', monthly: sub.monthly_amount ?? sub.amount, start_date: sub.start_date, end_date: sub.sub_type === 'open' ? null : sub.end_date, services: sub.services, cycle } : null,
+    });
   },
   // Receipt image — authenticated only, never cached publicly.
   'GET /api/payments/:id/receipt': async (ctx) => {

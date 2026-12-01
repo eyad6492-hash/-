@@ -22,6 +22,7 @@ const ROUTES = [
   ['/dues', () => import('./pages/dues.js')],
   ['/payments/register', () => import('./pages/payments-register.js')],
   ['/payment/:id', () => import('./pages/payments-register.js')],
+  ['/receipt/:id', () => import('./pages/receipt.js')],
   ['/checklist', () => import('./pages/checklist.js')],
   ['/trials', () => import('./pages/trials.js')],
   ['/trials/:id', () => import('./pages/trials.js')],
@@ -290,6 +291,8 @@ export async function logout() {
 async function boot() {
   const splash = $('#splash');
   setUnauthorizedHandler(() => { if (state.user) { state.user = null; toast('انتهت الجلسة — سجّل الدخول مجددًا', 'err'); loginScreen(); } });
+  // «إيصال PDF» buttons can sit inside clickable rows: open the receipt, not the row
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-rcpt]'); if (!b) return; e.preventDefault(); e.stopPropagation(); go(`#/receipt/${b.dataset.rcpt}`); }, true);
   window.addEventListener('hashchange', () => { document.body.classList.remove('drawer-open'); render(); });
   try {
     const s = await get('/api/auth/status');

@@ -432,7 +432,7 @@ export function paymentSuccess(r) {
         <div><span>الدفعة القادمة</span><span>${r.next_due ? date(r.next_due) : '—'}</span></div>
         <div><span>صورة الحوالة</span><span>${r.receipt ? 'مرفقة ✓' : '—'}</span></div></div>
       ${r.duplicate ? html`<p class="small muted">تم تجاهل الضغطة المكررة — لم تُسجَّل الدفعة مرتين.</p>` : ''}`,
-    foot: html`<button class="btn ghost" data-x="new">${icon('plus', 'sm')} دفعة أخرى</button><a class="btn primary" href="#/clients/${r.client_id}?tab=payments" data-close>${icon('user', 'sm')} فتح ملف العميل</a>`,
+    foot: html`${r.id && !r.duplicate ? html`<a class="btn success block" href="#/receipt/${r.id}" data-close style="grid-column:1/-1">${icon('file', 'sm')} إصدار إيصال PDF${r.receipt_no ? ` — ${r.receipt_no}` : ''}</a>` : ''}<button class="btn ghost" data-x="new">${icon('plus', 'sm')} دفعة أخرى</button><a class="btn primary" href="#/clients/${r.client_id}?tab=payments" data-close>${icon('user', 'sm')} فتح ملف العميل</a>`,
     onMount: (el, close) => el.querySelector('[data-x="new"]').addEventListener('click', () => { close(); paymentForm({}).then((x) => { if (x) window.dispatchEvent(new HashChangeEvent('hashchange')); }); }),
   });
 }
@@ -592,7 +592,21 @@ export function quickClientForm() {
 }
 
 /** «تم الدفع» for one due period: amount + actual payment date, one confirm. The cycle never changes. */
-export function quickPay(row, { clientName } = {}) {
+export async function quickPay(row, opts = {}) {
+  const r = await quickPaySheet(row, opts);
+  if (r?.id && !r.duplicate) setTimeout(() => receiptOffer({ ...r, name: opts.clientName || row.name }), 350);
+  return r;
+}
+/** After «تم الدفع»: one tap to issue the PDF receipt for that payment. */
+function receiptOffer(r) {
+  return sheet({
+    title: 'تم تسجيل الدفع ✅',
+    body: html`<div class="success-banner" style="margin-bottom:12px">${icon('checkCircle')} ${moneyText(r.amount)}${r.name ? ` — ${r.name}` : ''}</div>
+      <div class="kvlist"><div><span>تاريخ الدفع</span><span>${date(r.date)}</span></div><div><span>الاستحقاق القادم</span><span>${r.next_due ? date(r.next_due) : '—'}</span></div><div><span>رقم الإيصال</span><span class="ltr">${r.receipt_no || '—'}</span></div></div>`,
+    foot: html`<button type="button" class="btn ghost" data-close>إغلاق</button><a class="btn success" href="#/receipt/${r.id}" data-close>${icon('file', 'sm')} إصدار إيصال PDF</a>`,
+  });
+}
+function quickPaySheet(row, { clientName } = {}) {
   const t = today();
   const amount = row.remaining ?? row.amount ?? '';
   return formSheet({
@@ -614,8 +628,7 @@ export function quickPay(row, { clientName } = {}) {
       if (!(Number(d.amount) > 0)) throw new Error('أدخل المبلغ');
       const r = await post(`/api/clients/${row.client_id}/payments`, { amount: d.amount, date: d.date, notes: d.notes, type: 'subscription', next_due_mode: 'auto', client_key: form.dataset.key });
       invalidate('clients');
-      toast(`✓ تم تسجيل الدفع${r.next_due ? ` — الاستحقاق القادم ${date(r.next_due)}` : ''}`);
-      return r;
+      return { ...r, amount: Number(d.amount), date: d.date };
     },
   });
 }

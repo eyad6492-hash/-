@@ -287,16 +287,20 @@ export function computeDues(sub, payments, today, { frozenFrom = null, maxRows =
           r.payments.push({ id: p.id, amount: round2(take), date: p.date }); r.paid_date = p.date;
         }
       }
-      // money beyond the listed periods counts as paid in advance for the following ones
-      let extra = round2(pool.reduce((s, p) => s + Math.max(p.left, 0), 0));
-      while (extra > 0.009 && rows.length < 600) {
-        const last = rows[rows.length - 1];
-        const i = last.index + 1;
-        const d = dueAt(first, payDay, cycle, i);
-        if (end && d > end) break;
-        const take = Math.min(extra, monthly);
-        rows.push({ index: i, due_date: d, period_end: addDays(dueAt(first, payDay, cycle, i + 1), -1), amount: monthly, paid: round2(take), payments: [], paid_date: pool.filter((p) => p.left > 0.009).pop()?.date || null, advance: true });
-        extra = round2(extra - take);
+      // money beyond the listed periods counts as paid in advance for the following ones (kept per payment)
+      adv: for (const p of pool) {
+        while (p.left > 0.009 && rows.length < 600) {
+          let last = rows[rows.length - 1];
+          if (last.paid + 0.009 >= monthly) {
+            const i = last.index + 1, d = dueAt(first, payDay, cycle, i);
+            if (end && d > end) break adv;
+            last = { index: i, due_date: d, period_end: addDays(dueAt(first, payDay, cycle, i + 1), -1), amount: monthly, paid: 0, payments: [], paid_date: null, advance: true };
+            rows.push(last);
+          }
+          const take = Math.min(p.left, monthly - last.paid);
+          p.left -= take; last.paid = round2(last.paid + take);
+          last.payments.push({ id: p.id, amount: round2(take), date: p.date }); last.paid_date = p.date;
+        }
       }
       // always show the next period still to be paid
       const lastR = rows[rows.length - 1];
@@ -322,5 +326,22 @@ export function computeDues(sub, payments, today, { frozenFrom = null, maxRows =
     r.paid_late_days = r.paid_date && r.status === 'paid' ? diffDays(r.due_date, r.paid_date) : null;  // >0 late, <0 early
   }
   return rows.slice(-maxRows);
+}
+/** What one payment settled in the dues ledger: covered period and the next due date right after it. */
+export function paymentCoverage(sub, payments, paymentId, today) {
+  const rows = computeDues(sub, payments, today, { maxRows: 1000 });
+  const mine = rows.filter((r) => r.payments.some((x) => x.id === paymentId));
+  if (!mine.length) return { cover_from: null, cover_to: null, next_due: null };
+  const last = mine[mine.length - 1];
+  const full = last.amount ? last.paid + 0.009 >= last.amount : true;
+  let next = last.due_date;
+  if (full) {
+    const first = sub.first_due_date || defaultFirstDue(sub);
+    const payDay = sub.pay_day || parseDate(first).getUTCDate();
+    next = dueAt(first, payDay, num(sub.cycle_days) || null, last.index + 1);
+    if (sub.sub_type !== 'open' && sub.end_date && next > sub.end_date) next = null;
+  }
+  const lastFull = full ? last : mine.length > 1 ? mine[mine.length - 2] : last;
+  return { cover_from: mine[0].due_date, cover_to: lastFull.period_end, next_due: next, periods: mine.length, partial: !full };
 }
 export const DUE_STATUS = { paid: 'مدفوع', partial: 'مدفوع جزئيًا', late: 'متأخر', due: 'مستحق اليوم', upcoming: 'قادم', frozen: 'مجمد' };

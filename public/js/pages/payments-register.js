@@ -81,6 +81,7 @@ async function paymentDetail(main, id, stale) {
     <div class="card"><div class="row">${logo({ name: p.client_name, logo: p.logo })}<div class="grow"><a class="bold" href="#/clients/${p.client_id}" style="font-size:17px">${p.client_name}</a><div class="xs muted ltr" style="text-align:right">${p.client_phone || ''}</div></div>
       <b style="font-size:22px;color:#4ade80">${money(p.amount)}</b></div></div>
     <div class="section card"><div class="kvlist">
+      <div><span>رقم الإيصال</span><span class="ltr">${p.receipt_no || '—'}</span></div>
       <div><span>تاريخ التحويل</span><span>${date(p.date)}</span></div>
       <div><span>تاريخ التسجيل في التطبيق</span><span>${dateTime(p.created_at)}${p.created_by_name ? ` — ${p.created_by_name}` : ''}</span></div>
       <div><span>الاستحقاق الذي سددته</span><span>${p.prev_due_date ? date(p.prev_due_date) : '—'}</span></div>
@@ -95,6 +96,7 @@ async function paymentDetail(main, id, stale) {
       ${d.receipt ? html`<a href="/api/payments/${p.id}/receipt" target="_blank" rel="noopener"><img class="receipt-img" src="/api/payments/${p.id}/receipt" alt="صورة الحوالة"></a>` : html`<p class="muted small" style="margin:0">لا توجد صورة مرفقة.</p>`}
       ${can('payments.create') ? html`<div class="grid-2" style="margin-top:10px"><label class="btn sm ghost">${icon('upload', 'sm')} ${d.receipt ? 'استبدال الصورة' : 'إرفاق صورة'}<input type="file" accept="image/*" hidden data-rup></label>${d.receipt ? html`<button class="btn sm danger" data-rdel>${icon('trash', 'sm')} حذف الصورة</button>` : ''}</div>` : ''}</div>
     ${p.voided_at ? html`<div class="section card" style="border-color:rgba(244,63,94,.4)"><b>هذه الدفعة ملغاة</b> <span class="xs muted">${dateTime(p.voided_at)}${p.void_reason ? ` — ${p.void_reason}` : ''}</span><div class="xs muted">باقية في السجل ولا تُحتسب في المستحقات أو المجاميع.</div></div>` : ''}
+    ${p.voided_at ? '' : html`<a class="btn success block lg" style="margin-top:12px" href="#/receipt/${p.id}">${icon('file')} ${p.receipt_issued_at ? 'عرض / تحميل الإيصال PDF' : 'إصدار إيصال PDF'} <span class="xs ltr" style="opacity:.8">${p.receipt_no || ''}</span></a>`}
     ${can('payments.create') ? html`<div class="grid-3" style="margin-top:12px"><button class="btn ghost" data-edit>${icon('edit', 'sm')} تعديل</button><a class="btn ghost" href="#/clients/${p.client_id}?tab=dues">${icon('user', 'sm')} ملف العميل</a>
       ${p.voided_at ? html`<button class="btn success" data-restore>${icon('rotate', 'sm')} استعادة</button>` : html`<button class="btn danger" data-void>${icon('x', 'sm')} إلغاء التسجيل</button>`}</div>` : ''}
     <div class="section card"><div class="section-head"><h3>سجل التعديلات</h3></div><div class="stack">${d.history.length ? d.history.map((h) => html`<div class="small" style="border-bottom:1px solid var(--border);padding:6px 0"><b>${h.action}</b> <span class="xs muted">• ${dateTime(h.created_at)} • ${h.user_name}</span>${h.details ? html`<div class="xs muted" style="word-break:break-word">${h.details}</div>` : ''}</div>`) : html`<p class="muted small" style="margin:0">—</p>`}</div></div>

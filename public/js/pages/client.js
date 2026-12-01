@@ -185,7 +185,8 @@ export default async function clientPage(main, { id }, q, stale) {
             <div><span>الدفعة القادمة المحددة</span><b>${p.next_due_date ? date(p.next_due_date) : '—'}</b></div>
             <div><span>أيام الدورة القادمة</span><b>${p.next_due_days ? `${p.next_due_days} يوم` : p.next_due_date ? 'تلقائي' : '—'}</b></div>
           </div>
-          <div class="xs muted">${[PAY_METHODS[p.method], PAY_TYPES[p.type], p.period, p.reference ? '#' + p.reference : null].filter(Boolean).join(' • ')}${p.notes ? html`<br>📝 ${p.notes}` : ''}</div></a>`;
+          <div class="xs muted">${[PAY_METHODS[p.method], PAY_TYPES[p.type], p.period, p.reference ? '#' + p.reference : null].filter(Boolean).join(' • ')}${p.notes ? html`<br>📝 ${p.notes}` : ''}</div>
+          <div class="row between" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border)"><span class="xs muted">إيصال رقم <b class="ltr">${p.receipt_no || '—'}</b>${p.receipt_issued_at ? ' • صادر' : ''}</span><span class="btn sm ghost" role="button" data-rcpt="${p.id}">${icon('file', 'sm')} إيصال PDF</span></div></a>`;
       })}</div>` : empty('لا توجد دفعات', 'coins')}`,
 
     reports: () => html`${can('reports.create') ? html`<button class="btn primary block" data-act="report">${icon('bars')} إنشاء تقرير سريع</button>` : ''}

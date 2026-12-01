@@ -9,7 +9,7 @@ function loadScript(src) {
   });
 }
 
-export async function elementToPdf(el, filename) {
+export async function elementToPdf(el, filename, { onePage = false } = {}) {
   await Promise.all([loadScript('/vendor/html2canvas.min.js'), loadScript('/vendor/jspdf.umd.min.js')]);
   await document.fonts?.ready;
   const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false, windowWidth: Math.max(el.scrollWidth, 720) });
@@ -19,7 +19,12 @@ export async function elementToPdf(el, filename) {
   const imgW = pageW - margin * 2;
   const pxPerMm = canvas.width / imgW;
   const pageHpx = Math.floor((pageH - margin * 2) * pxPerMm);
-  let y = 0, first = true;
+  if (onePage) {  // receipts: one A4 page, scaled down to fit and centered
+    const maxH = pageH - margin * 2; let w = imgW, h = canvas.height / pxPerMm;
+    if (h > maxH) { w = w * maxH / h; h = maxH; }
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', (pageW - w) / 2, margin, w, h);
+  }
+  let y = onePage ? canvas.height : 0, first = true;
   while (y < canvas.height) {
     const h = Math.min(pageHpx, canvas.height - y);
     const part = document.createElement('canvas'); part.width = canvas.width; part.height = h;

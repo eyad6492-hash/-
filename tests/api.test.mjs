@@ -755,6 +755,39 @@ async function main() {
     assert.equal(nd, addD(addD(ms, 32).slice(0, 8) + '01', 9));
   });
 
+  console.log('\nv2.0 — إيصالات الدفع PDF');
+  await test('إيصال الدفع المتأخر: تاريخ الدفع الفعلي والاستحقاق القادم من الدورة', async () => {
+    const c = ok(await owner('POST', '/api/clients', { name: 'عميل الإيصال', store_name: 'متجر الإيصال', phone: '0503334444', subscription: { sub_type: 'open', monthly_amount: 1200, start_date: prevM } }), 'c').id;
+    const paidOn = addD(prevM, 1);  // due on the 1st, transferred on the 2nd
+    const r = ok(await owner('POST', `/api/clients/${c}/payments`, { amount: 1200, date: paidOn, client_key: 'rc-1' }), 'pay');
+    assert.match(r.receipt_no, /^MB-\d{5}$/); assert.equal(r.next_due, ms);
+    const d1 = ok(await owner('GET', `/api/payments/${r.id}/receipt-doc`), 'doc');
+    assert.equal(d1.receipt.date, paidOn); assert.equal(d1.receipt.cover_from, prevM); assert.equal(d1.receipt.cover_to, addD(ms, -1));
+    assert.equal(d1.receipt.next_due, ms, 'next due follows the cycle (1st), not payment date + 30');
+    assert.equal(d1.client.name, 'عميل الإيصال'); assert.equal(d1.client.store_name, 'متجر الإيصال'); assert.ok(d1.sub.cycle.includes('يوم 1'));
+    assert.ok(d1.receipt.issued_at);
+    const d2 = ok(await owner('GET', `/api/payments/${r.id}/receipt-doc`), 'doc again');
+    assert.equal(d2.receipt.issued_at, d1.receipt.issued_at, 'first issue date kept'); assert.equal(d2.receipt.receipt_no, r.receipt_no);
+    // a second payment gets its own receipt; the first one is unchanged
+    const r2 = ok(await owner('POST', `/api/clients/${c}/payments`, { amount: 1200, date: today, client_key: 'rc-2' }), 'pay2');
+    assert.notEqual(r2.receipt_no, r.receipt_no);
+    const d2b = ok(await owner('GET', `/api/payments/${r2.id}/receipt-doc`), 'doc2');
+    assert.equal(d2b.receipt.cover_from, ms); assert.equal(d2b.receipt.next_due, addD(addD(ms, 32).slice(0, 8) + '01', 0));
+    const again = ok(await owner('GET', `/api/payments/${r.id}/receipt-doc`), 'doc1 again');
+    assert.equal(again.receipt.next_due, ms); assert.equal(again.receipt.cover_from, prevM);
+    // editing the payment date keeps the receipt number and the cycle
+    ok(await owner('PUT', `/api/payments/${r.id}`, { amount: 1200, date: addD(prevM, 4) }), 'edit');
+    const e = ok(await owner('GET', `/api/payments/${r.id}/receipt-doc`), 'doc edit');
+    assert.equal(e.receipt.receipt_no, r.receipt_no); assert.equal(e.receipt.date, addD(prevM, 4)); assert.equal(e.receipt.next_due, ms);
+    const nos = ok(await owner('GET', '/api/payments'), 'list').items.map((p) => p.receipt_no);
+    assert.equal(new Set(nos).size, nos.length, 'receipt numbers unique');
+    const log = ok(await owner('GET', `/api/payments/${r.id}`), 'det').history; assert.ok(log.some((h) => h.action === 'إصدار إيصال دفع'));
+  });
+  await test('الإيصالات تحتاج صلاحية عرض المدفوعات', async () => {
+    const pid = ok(await owner('GET', '/api/payments'), 'l').items[0].id;
+    assert.equal((await anon('GET', `/api/payments/${pid}/receipt-doc`)).status, 401);
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);
