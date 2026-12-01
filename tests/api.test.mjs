@@ -788,6 +788,54 @@ async function main() {
     assert.equal((await anon('GET', `/api/payments/${pid}/receipt-doc`)).status, 401);
   });
 
+  console.log('\nv2.1 — التقارير والإيصالات الصادرة');
+  await test('حفظ الملفات الصادرة، منع التكرار، التحميل، روابط المشاركة والصلاحيات', async () => {
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(2_000_000, 65), Buffer.from('\n%%EOF')]);  // > 1 chunk
+    const data = pdf.toString('base64');
+    const pid = ok(await owner('GET', '/api/payments'), 'l').items.find((p) => p.client_id === clientId)?.id || 'x';
+    const meta = { category: 'receipt', title: 'إيصال دفع MB-TEST', filename: 'إيصال.pdf', source_type: 'payment', source_id: pid, fingerprint: 'fp1', amount: 1500, pay_date: today, next_due: today, ref_no: 'MB-TEST', data };
+    const a = ok(await owner('POST', `/api/clients/${clientId}/files`, meta), 'upload').file;
+    assert.equal(a.category, 'receipt'); assert.ok(a.size > 1_900_000);
+    const again = ok(await owner('POST', `/api/clients/${clientId}/files`, meta), 'dup');
+    assert.ok(again.existing); assert.equal(again.file.id, a.id);
+    const b = ok(await owner('POST', `/api/clients/${clientId}/files`, { ...meta, fingerprint: 'fp2' }), 'new version').file;
+    assert.notEqual(b.id, a.id, 'changed content → a new independent copy');
+    ok(await owner('POST', `/api/clients/${clientId}/files`, { category: 'views', title: 'تقرير مشاهدات', filename: 'r.pdf', period_from: today, period_to: today, data: Buffer.from('%PDF-1.4 small').toString('base64') }), 'report');
+    assert.equal((await owner('POST', `/api/clients/${clientId}/files`, { category: 'other', title: 'x', data: Buffer.from('not a pdf').toString('base64') })).status, 400);
+    const list = ok(await owner('GET', `/api/clients/${clientId}/files`), 'list').items;
+    assert.equal(list.length, 3); assert.ok(!('fingerprint' in list[0]) && !('share_hash' in list[0]));
+    assert.equal(ok(await owner('GET', `/api/clients/${clientId}`), 'client').files.length, 3);
+    const dl = await owner('GET', `/api/files/${a.id}/pdf?dl=1`, undefined, true);
+    assert.equal(dl.status, 200); assert.equal(dl.headers.get('content-type'), 'application/pdf');
+    assert.ok(dl.headers.get('content-disposition').startsWith('attachment'));
+    assert.ok(Buffer.from(await dl.arrayBuffer()).equals(pdf), 'stored file is byte-identical');
+    // permissions: not signed in → 401; staff without payments.view can't see receipts
+    assert.equal((await anon('GET', `/api/files/${a.id}/pdf`)).status, 401);
+    const st2 = client();
+    ok(await owner('POST', '/api/users', { username: 'staff_files', password: 'staff-password-2', display_name: 'موظف ملفات', role: 'followup' }), 'u2');
+    ok(await st2('POST', '/api/auth/login', { username: 'staff_files', password: 'staff-password-2' }), 'login2');
+    assert.equal((await st2('GET', `/api/files/${a.id}/pdf`)).status, 403);
+    const sl = await st2('GET', `/api/clients/${clientId}/files`); if (sl.status === 200) assert.ok(!sl.data.items.some((f) => f.category === 'receipt'));
+    assert.equal((await st2('DELETE', `/api/files/${a.id}`)).status, 403);
+    // share link: opens that one file only, without login; stopped → 404
+    const sh = ok(await owner('POST', `/api/files/${a.id}/share`, { days: 1 }), 'share');
+    const path = new URL(sh.url).pathname; assert.match(path, /^\/f\/[A-Za-z0-9_-]{30,}$/);
+    const pub = await fetch(BASE + path); assert.equal(pub.status, 200); assert.equal(pub.headers.get('content-type'), 'application/pdf');
+    assert.equal(Buffer.from(await pub.arrayBuffer()).length, pdf.length);
+    assert.equal((await fetch(BASE + '/f/' + 'A'.repeat(32))).status, 404);
+    assert.ok(ok(await owner('GET', `/api/clients/${clientId}/files`), 'l2').items.find((f) => f.id === a.id).share_active);
+    ok(await owner('DELETE', `/api/files/${a.id}/share`), 'stop');
+    assert.equal((await fetch(BASE + path)).status, 404);
+    // the old link stops when a new one is made
+    const s1 = new URL(ok(await owner('POST', `/api/files/${b.id}/share`, {}), 's1').url).pathname;
+    const s2 = new URL(ok(await owner('POST', `/api/files/${b.id}/share`, {}), 's2').url).pathname;
+    assert.equal((await fetch(BASE + s1)).status, 404); assert.equal((await fetch(BASE + s2)).status, 200);
+    // owner can remove a copy; the others stay
+    ok(await owner('DELETE', `/api/files/${b.id}`), 'del');
+    assert.equal(ok(await owner('GET', `/api/clients/${clientId}/files`), 'l3').items.length, 2);
+    assert.equal((await fetch(BASE + s2)).status, 404);
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);

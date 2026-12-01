@@ -531,3 +531,12 @@ details.nd-adv > summary { list-style: none; }
 .rcpt .r-small { font-size: 10.5px; color: #8a8fb3; }
 .receipt-actions { margin-top: 14px; max-width: 640px; margin-inline: auto; }
 @media print { .receipt-actions, [data-print], [data-back] { display: none !important; } .rcpt { box-shadow: none; } }
+/* v2.1 issued files archive */
+.qc-gray { background: rgba(148, 163, 184, .16); color: var(--muted); }
+.files-head { padding: 14px; background: linear-gradient(135deg, rgba(124, 92, 255, .12), rgba(236, 72, 153, .08)); }
+.search-row input { width: 100%; }
+.file-row { padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); }
+.file-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 6px; margin-top: 10px; }
+.file-actions .btn { padding: 0 6px; font-size: 12px; justify-content: center; }
+@media (max-width: 380px) { .file-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .file-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; } .file-actions { margin-top: 0; grid-template-columns: repeat(5, auto); } }

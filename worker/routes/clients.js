@@ -1,6 +1,7 @@
 import { HttpError, bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, newId, notFound, nowISO, numOrNull, intOrNull, oneOf, parseArr, readJson, reqStr, str, url } from '../lib/util.js';
 import { log, need, can } from '../lib/context.js';
 import { loadClientsDerived, deriveSub } from '../lib/derive.js';
+import { listClientFiles } from './files.js';
 import { addDays, addMonths, diffDays, OPEN_END } from '../lib/shim.js';
 import { PAY_METHODS, PAY_TYPES, SUB_TYPES, computeDues, paymentCoverage, dueAt, defaultFirstDue } from '../../public/js/shared.js';
 
@@ -186,6 +187,7 @@ export const clientRoutes = {
     if (can(ctx, 'quotes.view')) out.quotes = (await q('SELECT * FROM quotes WHERE client_id = ?1 OR converted_client_id = ?1 ORDER BY date DESC')).map((x) => ({ ...x, items: parseArr(x.items) }));
     if (can(ctx, 'vault.view')) out.vault = await q('SELECT id, platform, account_name, login_url, ad_account_id, created_at FROM vault_entries WHERE client_id = ? ORDER BY platform');
     if (can(ctx, 'activity.view')) out.activity = await q('SELECT * FROM activity_log WHERE client_id = ? ORDER BY created_at DESC LIMIT 100');
+    out.files = await listClientFiles(ctx, c.id);
     return json(out);
   },
 
@@ -223,6 +225,7 @@ export const clientRoutes = {
     const c = await getClient(ctx, ctx.params.id);
     const db = ctx.env.DB;
     await db.prepare('DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id = ?)').bind(c.id).run();
+    await db.batch([db.prepare('DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id = ?)').bind(c.id), db.prepare('DELETE FROM issued_files WHERE client_id = ?').bind(c.id)]);
     await db.batch([
       db.prepare('DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id = ?)').bind(c.id),
       ...['subscriptions', 'freezes', 'payments', 'campaign_snapshots', 'campaigns', 'followups', 'reports', 'vault_entries', 'checklist_entries', 'quick_checks'].map((t) => db.prepare(`DELETE FROM ${t} WHERE client_id = ?`).bind(c.id)),

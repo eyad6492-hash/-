@@ -2,7 +2,7 @@ import { html, icon, mount, money, n, date, toast, confirmBox, copyText, formShe
 import { get, post, put, del, invalidate } from '../api.js';
 import { can, setTitle, go, refresh, state, identitySrc } from '../app.js';
 import { QUOTE_STATUS } from '../shared.js';
-import { exportPdf } from '../pdf.js';
+import { exportPdf, fingerprint } from '../pdf.js';
 import { QUOTE_BADGE } from './quotes.js';
 import { waLink } from './client.js';
 
@@ -56,7 +56,12 @@ export default async function quotePage(main, { id }, _q, stale) {
     try {
       if (t.closest('[data-wa]')) { if (qt.phone) window.open(waLink(qt.phone, quoteText(qt)), '_blank', 'noopener'); else copyText(quoteText(qt), 'تم نسخ ملخص العرض للواتساب'); return; }
       const pb = t.closest('[data-pdf],[data-share]');
-      if (pb) { pb.disabled = true; try { await exportPdf(main.querySelector('[data-paper]'), fname, { share: pb.matches('[data-share]') }); } finally { pb.disabled = false; } return; }
+      if (pb) {
+        pb.disabled = true;
+        const archive = { client_id: qt.client_id || qt.converted_client_id, category: 'quote', title: `عرض سعر ${qt.number}`, source_type: 'quote', source_id: qt.id, fingerprint: await fingerprint([qt.updated_at, qt.status]), amount: qt.total, ref_no: qt.number };
+        try { await exportPdf(main.querySelector('[data-paper]'), fname, { share: pb.matches('[data-share]'), archive }); } finally { pb.disabled = false; }
+        return;
+      }
       const s = t.closest('[data-status]'); if (s) { await put(`/api/quotes/${qt.id}`, { status: s.dataset.status }); toast('تم تحديث الحالة'); return refresh(); }
       if (t.closest('[data-dup]')) { const r = await post(`/api/quotes/${qt.id}/duplicate`, {}); toast('تم إنشاء نسخة جديدة'); return go(`#/quotes/${r.id}/edit`); }
       if (t.closest('[data-del]') && await confirmBox('حذف عرض السعر؟', { danger: true, ok: 'حذف' })) { await del(`/api/quotes/${qt.id}`); toast('تم الحذف'); return go('#/quotes'); }

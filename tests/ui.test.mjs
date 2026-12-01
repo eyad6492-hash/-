@@ -217,6 +217,20 @@ try {
       const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.click('[data-dl]')]);
       const fp = await dl.path(); const head = fs.readFileSync(fp).subarray(0, 5).toString();
       if (head !== '%PDF-') errors.push('[receipt] download is not a PDF'); else fs.copyFileSync(fp, `${OUT}/receipt-sample.pdf`);
+      // v2.1: the issued receipt is archived in the client file
+      await wait(2500);
+      await page.goto(`${BASE}/#/clients/${qcid}?tab=files`); await wait(1200); await shot('128-client-files');
+      if (!(await page.locator('.file-row', { hasText: 'إيصال دفع' }).count())) errors.push('[files] receipt not archived in client file');
+      else {
+        const href = await page.locator('.file-row a[href*="/pdf?dl=1"]').first().getAttribute('href');
+        const st = await page.evaluate(async (h) => { const r = await fetch(h); const b = new Uint8Array(await r.arrayBuffer()); return r.status + ':' + String.fromCharCode(...b.slice(0, 5)); }, href);
+        if (st !== '200:%PDF-') errors.push('[files] archived download failed ' + st);
+        await page.click('.file-row [data-flink]'); await wait(400); await page.click('.sheet [data-make]'); await wait(1000); await shot('129-share-link');
+        const link = await page.textContent('.sheet [data-out] .ltr');
+        const pubSt = await page.evaluate(async (u) => (await fetch(new URL(u).pathname, { credentials: 'omit' })).status, link.trim());
+        if (pubSt !== 200) errors.push('[files] share link not working ' + pubSt);
+        await page.keyboard.press('Escape');
+      }
     }
     const cd = await page.evaluate(async (id) => (await (await fetch(`/api/clients/${id}`)).json()), qcid);
     const first = cd.dues[0];

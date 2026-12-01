@@ -10,11 +10,12 @@ import { quoteVaultRoutes } from './routes/quotes_vault.js';
 import { systemRoutes } from './routes/system.js';
 import { serveStatic } from './static.js';
 import { v11Routes, runDailyNotifications } from './routes/v11.js';
+import { fileRoutes, servePublicFile } from './routes/files.js';
 
 const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/auth/webauthn/login-options', 'POST /api/auth/webauthn/login']);
 
 const table = [];
-for (const group of [authRoutes, userRoutes, clientRoutes, workRoutes, quoteVaultRoutes, systemRoutes, v11Routes]) {
+for (const group of [authRoutes, userRoutes, clientRoutes, workRoutes, quoteVaultRoutes, systemRoutes, v11Routes, fileRoutes]) {
   for (const [key, handler] of Object.entries(group)) {
     const [method, path] = key.split(' ');
     const names = [];
@@ -73,6 +74,7 @@ export default {
     const url = new URL(req.url);
     try {
       if (url.pathname.startsWith('/api/')) return withHeaders(await handleApi(req, env));
+      if (url.pathname.startsWith('/f/') && req.method === 'GET') return withHeaders(await servePublicFile(req, env));
       if (url.pathname === '/.well-known/assetlinks.json') {
         // Digital Asset Links for the Android (TWA) build — configured via the ASSETLINKS_JSON variable.
         return new Response(env.ASSETLINKS_JSON || '[]', { headers: { 'content-type': 'application/json' } });

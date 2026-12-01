@@ -33,7 +33,7 @@ function buckets(from, to, unit) {
   return out;
 }
 
-const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'report_images', 'activity_log'];
+const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'report_images', 'issued_files', 'issued_file_chunks', 'activity_log'];
 const DEMO_TABLES = ['quick_checks', 'checklist_entries', 'vault_entries', 'campaign_snapshots', 'freezes', 'payments', 'followups', 'tasks', 'reports', 'quotes', 'campaigns', 'subscriptions', 'clients', 'service_templates', 'trials'];
 
 async function tableColumns(db, t) {
@@ -408,7 +408,7 @@ export const systemRoutes = {
   'POST /api/demo/clear': async (ctx) => {
     need(ctx, 'settings.manage');
     const db = ctx.env.DB;
-    const stmts = [db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
+    const stmts = [db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM issued_files WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
     stmts.push(db.prepare("DELETE FROM activity_log WHERE client_id LIKE 'demo_%'"));
     await db.batch(stmts);
     await log(ctx, 'حذف البيانات التجريبية', { entity: 'demo' });

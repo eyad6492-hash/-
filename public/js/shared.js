@@ -345,3 +345,7 @@ export function paymentCoverage(sub, payments, paymentId, today) {
   return { cover_from: mine[0].due_date, cover_to: lastFull.period_end, next_due: next, periods: mine.length, partial: !full };
 }
 export const DUE_STATUS = { paid: 'مدفوع', partial: 'مدفوع جزئيًا', late: 'متأخر', due: 'مستحق اليوم', upcoming: 'قادم', frozen: 'مجمد' };
+
+// v2.1 — categories of issued files in the client archive
+export const FILE_KINDS = { performance: 'تقرير أداء إعلاني', views: 'تقرير مشاهدات', clicks: 'تقرير نقرات', sales: 'تقرير مبيعات', conversions: 'تقرير تحويلات', receipt: 'إيصال دفع', subscription: 'تقرير اشتراك', quote: 'عرض سعر', other: 'ملف آخر' };
+export const reportFileKind = (goal) => ({ views: 'views', clicks: 'clicks', traffic: 'clicks', sales: 'sales', whatsapp: 'conversions', conversions: 'conversions', messages: 'conversions', leads: 'conversions' })[goal] || 'performance';

@@ -3,7 +3,7 @@ import { html, icon, mount, n, date, dateTime, toast, downloadBlob } from '../ui
 import { get } from '../api.js';
 import { setTitle, state } from '../app.js';
 import { PAY_METHODS, PAY_TYPES } from '../shared.js';
-import { elementToPdf } from '../pdf.js';
+import { elementToPdf, archivePdf, fingerprint } from '../pdf.js';
 
 const sar = (v) => `${n(v)} ر.س`;
 
@@ -55,10 +55,19 @@ export default async function receiptPage(main, p, _q, stale) {
       <button class="btn primary lg" data-dl>${icon('download')} تحميل PDF</button>
     </div>
     <button class="btn ghost block" style="margin-top:8px" data-print>${icon('printer', 'sm')} طباعة</button>
-    <p class="xs muted" style="margin-top:10px">${icon('info', 'sm')} رقم الإيصال ثابت لهذه الدفعة، ويمكن إعادة تحميله في أي وقت من سجل مدفوعات العميل. أُصدر أول مرة ${dateTime(r.issued_at)}.</p>`);
+    <p class="xs muted" style="margin-top:10px">${icon('info', 'sm')} رقم الإيصال ثابت لهذه الدفعة، ويمكن إعادة تحميله في أي وقت من سجل مدفوعات العميل. أُصدر أول مرة ${dateTime(r.issued_at)}. عند التحميل أو المشاركة تُحفظ نسخة في <a class="link" href="#/clients/${d.client.id}?tab=files">ملف العميل — التقارير والإيصالات الصادرة</a>.</p>`);
   main.querySelector('[data-back]').addEventListener('click', (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } });
   let file = null;
-  const make = async () => (file ||= await elementToPdf(main.querySelector('[data-paper]'), fname, { onePage: true }));
+  const { issued_at: _i, ...content } = r;
+  const fp = await fingerprint({ content, client: d.client, sub: d.sub });
+  const make = async () => {
+    if (file) return file;
+    file = await elementToPdf(main.querySelector('[data-paper]'), fname, { onePage: true });
+    archivePdf(file, { client_id: d.client.id, category: 'receipt', title: `إيصال دفع ${r.receipt_no}`, source_type: 'payment', source_id: r.id,
+      fingerprint: fp, amount: r.amount, pay_date: r.date, next_due: r.voided ? null : r.next_due,
+      period_from: r.cover_from, period_to: r.cover_to, ref_no: r.receipt_no });
+    return file;
+  };
   const busy = async (btn, fn) => { btn.disabled = true; const t = btn.innerHTML; btn.textContent = 'جاري إنشاء PDF…'; try { await fn(); } catch (e) { toast(e.message, 'err'); } finally { btn.disabled = false; btn.innerHTML = t; } };
   main.querySelector('[data-dl]').addEventListener('click', (e) => busy(e.currentTarget, async () => { downloadBlob(await make(), fname); toast('تم تحميل الإيصال'); }));
   main.querySelector('[data-share]').addEventListener('click', (e) => busy(e.currentTarget, async () => {

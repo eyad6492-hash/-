@@ -1,5 +1,6 @@
 // Real PDF files rendered from the on-screen (Arabic, RTL) layout using html2canvas + jsPDF (vendored).
 import { downloadBlob, toast } from './ui.js';
+import { post } from './api.js';
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -37,9 +38,26 @@ export async function elementToPdf(el, filename, { onePage = false } = {}) {
   return new File([pdf.output('blob')], filename, { type: 'application/pdf' });
 }
 
-/** Creates the PDF then shares it (mobile share sheet) or downloads it. */
-export async function exportPdf(el, filename, { share = false } = {}) {
+const toB64 = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+export async function fingerprint(obj) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(obj)));
+  return Array.from(new Uint8Array(buf), (x) => x.toString(16).padStart(2, '0')).join('').slice(0, 40);
+}
+/** Keeps a permanent copy of an issued PDF in the client's archive («التقارير والإيصالات الصادرة»). */
+export async function archivePdf(file, meta) {
+  if (!meta?.client_id) return null;
+  try {
+    const { client_id, ...m } = meta;
+    const r = await post(`/api/clients/${client_id}/files`, { ...m, filename: file.name, data: await toB64(file) });
+    if (!r.existing) toast('✓ حُفظت نسخة في ملف العميل — التقارير والإيصالات الصادرة');
+    return r.file;
+  } catch (e) { toast('لم تُحفظ نسخة في الأرشيف: ' + e.message, 'err'); return null; }
+}
+
+/** Creates the PDF, archives a copy for the client (if `archive` meta given), then shares or downloads it. */
+export async function exportPdf(el, filename, { share = false, archive = null } = {}) {
   const file = await elementToPdf(el, filename);
+  if (archive) archivePdf(file, archive);  // in the background: sharing must stay within the tap's user activation
   if (share && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: filename }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }

@@ -5,6 +5,7 @@ import { DUE_STATUS, dueLabel, addDays, BILLING_MODELS, SUB_TYPES, BILLING_MODES
 import * as F from '../forms.js';
 import { GOALS, goalLabel, kpiLabel, REPORT_TYPES } from '../goals.js';
 import { statusBadge } from './clients.js';
+import { mountFiles } from './client-files.js';
 
 const DUE_BADGE = { paid: 'b-green', partial: 'b-gold', late: 'b-red', due: 'b-pink', upcoming: 'b-gray', frozen: 'b-blue' };
 const diffD = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
@@ -22,7 +23,7 @@ export { PAY_BADGE, SUB_BADGE, CAMP_BADGE, PRIO_BADGE, RATE_BADGE };
 
 const TABS = [
   ['summary', 'الملخص'], ['dues', 'الاستحقاقات', 'payments.view'], ['info', 'المعلومات والنشاط'], ['campaigns', 'الحملات', 'campaigns.view'], ['accounts', 'الحسابات والمنصات'], ['followups', 'المتابعة'],
-  ['tasks', 'المهام', 'tasks.manage'], ['subscription', 'الاشتراك'], ['payments', 'المدفوعات', 'payments.view'], ['reports', 'التقارير'], ['quotes', 'عروض الأسعار', 'quotes.view'],
+  ['tasks', 'المهام', 'tasks.manage'], ['subscription', 'الاشتراك'], ['payments', 'المدفوعات', 'payments.view'], ['reports', 'التقارير'], ['files', 'التقارير والإيصالات الصادرة'], ['quotes', 'عروض الأسعار', 'quotes.view'],
   ['notes', 'الملاحظات'], ['activity', 'سجل النشاط', 'activity.view'],
 ];
 let lastTab = {};
@@ -242,7 +243,7 @@ export default async function clientPage(main, { id }, q, stale) {
     const links = [['رابط المتجر', c.store_url, 'store'], ['حساب TikTok', c.tiktok_url, 'globe'], ['TikTok Ads', c.tiktok_ads_url, 'megaphone'], ...c.other_links.map((l) => [l.label, l.url, 'link'])].filter((l) => l[1]);
     return links.length ? links.map(([l, u, ic]) => html`<a class="item" target="_blank" rel="noopener noreferrer" href="${u}">${icon(ic)}<div class="it-body"><div class="it-title">${l}</div><div class="it-sub ltr" style="text-align:right">${u}</div></div>${icon('chevL', 'sm')}</a>`) : html`<p class="muted small" style="margin:0">لا توجد روابط — أضفها من تعديل بيانات العميل.</p>`;
   }
-  const showTab = () => { mount(panel, panels[tab]()); lastTab[id] = tab; };
+  const showTab = () => { lastTab[id] = tab; panel.onclick = null; if (tab === 'files') return mountFiles(panel, d, c); mount(panel, (panels[tab] || panels.summary)()); };
   showTab();
 
   const copyClient = () => copyText([`العميل: ${c.name}`, c.store_name && `المتجر: ${c.store_name}`, c.business_type && `النشاط: ${c.business_type}`, c.phone && `الجوال: ${c.phone}`, c.email && `البريد: ${c.email}`,

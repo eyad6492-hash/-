@@ -3,7 +3,8 @@ import { get, del, post } from '../api.js';
 import { can, setTitle, go, refresh, state, identitySrc } from '../app.js';
 import { computeMetrics } from '../shared.js';
 import { GOALS, REPORT_TYPES, fmtMetric, goalLabel } from '../goals.js';
-import { exportPdf } from '../pdf.js';
+import { exportPdf, fingerprint } from '../pdf.js';
+import { reportFileKind } from '../shared.js';
 import { waLink } from './client.js';
 
 const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
@@ -137,7 +138,7 @@ export default async function reportPage(main, { id }, q, stale) {
           ${(r.images || []).length < 6 ? html`<label class="thumb add">${icon('plus')}<input type="file" accept="image/*" hidden data-addimg></label>` : ''}</div>
         <p class="xs muted" style="margin:6px 0 0">تظهر الصور داخل التقرير وملف PDF. محمية ولا تُفتح إلا بعد تسجيل الدخول.</p></div>
       <a class="btn ghost block" style="margin-top:10px" href="#/reports/new?from=${r.id}">${icon('copy')} إنشاء تقرير مشابه لفترة جديدة</a>` : ''}
-      <div class="section"><a class="link" href="#/clients/${r.client_id}?tab=reports">${icon('history', 'sm')} التقارير السابقة لهذا العميل</a></div>
+      <div class="section"><a class="link" href="#/clients/${r.client_id}?tab=reports">${icon('history', 'sm')} التقارير السابقة لهذا العميل</a> • <a class="link" href="#/clients/${r.client_id}?tab=files">${icon('archive', 'sm')} الملفات الصادرة</a></div>
     </div>`);
   main.querySelector('[data-addimg]')?.addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -155,7 +156,9 @@ export default async function reportPage(main, { id }, q, stale) {
     if (pdfBtn) {
       if (pdfBtn.matches('[data-share]') && !navigator.canShare && navigator.share) { try { await navigator.share({ title: 'تقرير أداء', text: whatsappText(r) }); } catch {} return; }
       pdfBtn.disabled = true;
-      try { await exportPdf(main.querySelector('[data-paper]'), fname, { share: pdfBtn.matches('[data-share]') }); } catch (err) { toast(err.message, 'err'); } finally { pdfBtn.disabled = false; }
+      const archive = { client_id: r.client_id, category: reportFileKind(r.goal), title: `${r.goal ? REPORT_TYPES[r.goal] : 'تقرير أداء'}${r.campaign_name ? ` — ${r.campaign_name}` : ''}`,
+        source_type: 'report', source_id: r.id, fingerprint: await fingerprint([r.updated_at, (r.images || []).map((x) => x.id), previous?.id || null]), period_from: r.period_from, period_to: r.period_to };
+      try { await exportPdf(main.querySelector('[data-paper]'), fname, { share: pdfBtn.matches('[data-share]'), archive }); } catch (err) { toast(err.message, 'err'); } finally { pdfBtn.disabled = false; }
       return;
     }
     if (t.closest('[data-del]') && await confirmBox('حذف هذا التقرير؟', { danger: true, ok: 'حذف' })) { await del(`/api/reports/${r.id}`); toast('تم حذف التقرير'); go('#/reports'); }
