@@ -5,6 +5,7 @@ import { bootstrap, loadCache, onChange, onRemoteEvent, startSync, stopSync, sto
 import { icon, toast, closeAllSheets, sheetOpen, esc } from './ui.js';
 import { quickAdd } from './editors.js';
 import { setNumerals } from './numerals.js';
+import './images.js';
 import { startSinceTicker } from './since.js';
 
 const ROUTES = [

@@ -73,6 +73,7 @@ export function openForm({ title, en = '', fields, values = {}, submit = 'حفظ
     title, en, body, foot,
     onMount: (sh, close) => {
       const form = sh.querySelector('form');
+      let uploading = 0;
       const refreshVis = () => { for (const f of fields) { if (!f.show) continue; sh.querySelector(`[data-wrap="${f.k}"]`)?.classList.toggle('hidden', !f.show(vals)); } };
       const dualHint = () => {
         const hEl = sh.querySelector('[data-dual-hint]'); if (!hEl) return;
@@ -129,18 +130,21 @@ export function openForm({ title, en = '', fields, values = {}, submit = 'حفظ
           if (t.dataset.file) {
             const k = t.dataset.file, wrap = sh.querySelector(`[data-img="${k}"]`);
             if (!t.files[0]) return;
-            wrap.innerHTML = '<div class="ph">…</div>';
-            vals[k] = await uploadFile(t.files[0]); wrap.innerHTML = imgCell(vals[k]);
+            const prev = vals[k];
+            wrap.innerHTML = '<div class="ph uploading"><span class="spin"></span></div>'; uploading++;
+            try { vals[k] = await uploadFile(t.files[0]); } catch (err) { vals[k] = prev; throw err; } finally { uploading--; wrap.innerHTML = imgCell(vals[k]); }
           } else if (t.dataset.files) {
             const k = t.dataset.files, wrap = sh.querySelector(`[data-imgs="${k}"]`), addBtn = wrap.querySelector('[data-addimg]');
-            for (const file of t.files) { addBtn.innerHTML = '…'; const id = await uploadFile(file); vals[k] = [...(vals[k] || []), id]; addBtn.insertAdjacentHTML('beforebegin', imgCell(id, true)); }
-            addBtn.innerHTML = icon('plus');
+            uploading++;
+            try {
+              for (const file of t.files) { addBtn.innerHTML = '<span class="spin"></span>'; const id = await uploadFile(file); vals[k] = [...(vals[k] || []), id]; addBtn.insertAdjacentHTML('beforebegin', imgCell(id, true)); }
+            } finally { uploading--; addBtn.innerHTML = icon('plus'); }
           } else if (t.dataset.afile) {
             const k = t.dataset.afile, fd = flat(fields).find((x) => x.k === k), wrap = sh.querySelector(`[data-attach="${k}"]`);
             if (!t.files[0]) return;
-            wrap.innerHTML = '<span class="muted small">جاري الرفع…</span>';
-            vals[k] = await uploadFile(t.files[0]); if (fd.nameKey) vals[fd.nameKey] = t.files[0].name.slice(0, 120);
-            wrap.innerHTML = attachCell(vals[k], vals[fd.nameKey]);
+            wrap.innerHTML = '<span class="muted small"><span class="spin"></span> جاري الرفع…</span>'; uploading++;
+            try { vals[k] = await uploadFile(t.files[0]); if (fd.nameKey) vals[fd.nameKey] = t.files[0].name.slice(0, 120); }
+            finally { uploading--; wrap.innerHTML = attachCell(vals[k], vals[fd.nameKey]); }
           }
           if (t.type === 'file') t.value = ''; // allow picking the same file again
         } catch (err) { toastErr(err); }
@@ -148,6 +152,7 @@ export function openForm({ title, en = '', fields, values = {}, submit = 'حفظ
       refreshVis(); dualHint();
       const saveBtn = sh.querySelector('[data-save]');
       const doSave = async () => {
+        if (uploading) { toast('انتظر حتى يكتمل رفع الصورة…', 'err'); return; }
         // read inputs (covers values typed without firing input events)
         sh.querySelectorAll('[data-k]').forEach((el) => { vals[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; });
         const out = {};

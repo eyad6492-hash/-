@@ -126,6 +126,15 @@ async function main() {
     const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
     const id = ok(await eyad('POST', '/api/files', png, { headers: { 'content-type': 'image/png' } }), 'up').id;
     const r = await rawan('GET', `/api/files/${id}`, undefined, { raw: true }); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+    const got = new Uint8Array(await r.arrayBuffer());
+    assert.equal(got.length, png.length, 'served size must equal uploaded size'); assert.deepEqual([...got], [...png], 'served bytes must equal uploaded bytes (not "137,80,78,…" text)');
+    const again = await rawan('GET', `/api/files/${id}?v=2`, undefined, { raw: true, headers: { 'if-none-match': r.headers.get('etag') } }); assert.equal(again.status, 304);
+    const own = new Uint8Array(await (await eyad('GET', `/api/files/${id}?v=2`, undefined, { raw: true })).arrayBuffer()); assert.deepEqual([...own], [...png]);
+    const jpg = Uint8Array.from({ length: 300000 }, (_, i) => (i * 7) % 256); jpg[0] = 0xff; jpg[1] = 0xd8; jpg[2] = 0xff;
+    assert.equal((await eyad('POST', '/api/files', new TextEncoder().encode('not really a png'), { headers: { 'content-type': 'image/png' } })).status, 400, 'fake image rejected');
+    const big = ok(await rawan('POST', '/api/files', jpg, { headers: { 'content-type': 'image/jpeg' } }), 'big'); assert.equal(big.size, 300000);
+    const bigBack = new Uint8Array(await (await eyad('GET', `/api/files/${big.id}`, undefined, { raw: true })).arrayBuffer()); assert.equal(bigBack.length, 300000); assert.equal(bigBack[299999], (299999 * 7) % 256); assert.equal(bigBack[2], 0xff);
+    assert.equal((await eyad('POST', '/api/files', new Uint8Array(0), { headers: { 'content-type': 'image/png' } })).status, 400);
     assert.equal((await anon('GET', `/api/files/${id}`)).status, 401);
     assert.equal((await eyad('POST', '/api/files', new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'text/html' } })).status, 400);
   });

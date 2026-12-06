@@ -4,6 +4,21 @@ import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
+import zlib from 'node:zlib';
+/** A real, colourful PNG (w×h) built in memory — used to test photo upload end-to-end. */
+function makePng(w, h, seed) {
+  const crc = (b) => { let c, t = []; for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } let x = 0xffffffff; for (const v of b) x = t[(x ^ v) & 0xff] ^ (x >>> 8); return (x ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = (x * 3 + seed) % 256; raw[o + 1] = (y * 4 + seed * 2) % 256; raw[o + 2] = (x + y + seed * 5) % 256; }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+/** Waits until every photo from the app's storage on the page is really decoded (naturalWidth > 0). */
+async function photosOk(p, min = 1, scope = 'body') {
+  await p.waitForFunction(([sc, m]) => { const imgs = [...document.querySelectorAll(`${sc} img`)].filter((i) => /\/api\/files\//.test(i.getAttribute('src') || '') || i.dataset.failed); return imgs.length >= m && imgs.every((i) => i.complete && i.naturalWidth > 1 && !i.dataset.failed); }, [scope, min], { timeout: 15000 });
+  return p.evaluate((sc) => [...document.querySelectorAll(`${sc} img`)].filter((i) => /\/api\/files\//.test(i.getAttribute('src') || '')).length, scope);
+}
 
 const PORT = 8797, BASE = `http://localhost:${PORT}`, STATE = '.wrangler/ui-state', OUT = 'test-results';
 fs.rmSync(STATE, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
@@ -202,6 +217,39 @@ async function main() {
     await r.click('[data-tab=log]'); await r.waitForSelector('text=جزئي'); await r.fill('#qq', 'الملك'); await r.waitForTimeout(500); await r.waitForSelector('text=سورة الملك'); await shot(r, '44-quran-log');
     await r.click('[data-tab=cal]'); await r.waitForSelector('.q-dot'); await shot(r, '45-quran-cal');
     await e.goto(BASE + '/#/quran'); await e.click('[data-tab=log]'); await e.waitForSelector('text=جزئي', { timeout: 12000 });
+  });
+
+  await step('الصور: رفع من الحسابين وظهورها للطرفين وبعد التحديث وإعادة الدخول', async () => {
+    const pic = (seed, name) => ({ name, mimeType: 'image/png', buffer: makePng(640, 420, seed) });
+    // Eyad: profile photo + a note with a photo
+    await e.goto(BASE + '/#/settings'); await e.setInputFiles('#avf', pic(10, 'eyad.png')); await e.waitForSelector('text=تم تحديث الصورة');
+    await photosOk(e, 1, '.page');
+    await e.goto(BASE + '/#/notes'); await e.click('[data-new] >> nth=0'); await fill(e, 'body', 'صورة من إياد'); await e.setInputFiles('.sheet [data-file="image_id"]', pic(60, 'note.png'));
+    await e.waitForSelector('.sheet [data-img="image_id"] img'); await photosOk(e, 1, '.sheet'); await save(e);
+    await photosOk(e, 2, '.page'); await shot(e, '50-photos-eyad');
+    // Rawan: a memory with two photos
+    await r.goto(BASE + '/#/s/memories'); await r.click('.page-head [data-new]'); await fill(r, 'title', 'يوم الصور'); await r.setInputFiles('.sheet [data-files="photos"]', [pic(120, 'a.png'), pic(200, 'b.png')]);
+    await r.waitForFunction(() => document.querySelectorAll('.sheet [data-imgs="photos"] img').length === 2, null, { timeout: 20000 }); await save(r);
+    await photosOk(r, 2, '.page'); await shot(r, '51-photos-rawan');
+    // each one sees the other's photos (shared space)
+    await r.goto(BASE + '/#/notes'); await r.waitForSelector('text=صورة من إياد', { timeout: 12000 }); await photosOk(r, 1, '.page');
+    await e.goto(BASE + '/#/s/memories'); await e.waitForSelector('text=يوم الصور', { timeout: 12000 }); await photosOk(e, 2, '.page');
+    // survive a full reload and a logout / login
+    await e.reload(); await e.waitForSelector('.tl-item'); await photosOk(e, 2, '.page');
+    await e.goto(BASE + '/#/settings'); await e.click('[data-act=logout]'); await e.waitForSelector('[name=email]');
+    await e.fill('[name=email]', 'eyad@example.com'); await e.fill('[name=password]', 'password-1'); await e.click('button[type=submit]'); await e.waitForSelector('.greet');
+    await e.goto(BASE + '/#/notes'); await e.waitForSelector('.note:has-text("صورة من إياد") img'); await photosOk(e, 2, '.page');
+    // the stored bytes come back identical through the browser too
+    const same = await e.evaluate(async () => { const src = [...document.querySelectorAll('.note')].find((n) => n.textContent.includes('صورة من إياد')).querySelector('img').getAttribute('src'); const b = await (await fetch(src)).arrayBuffer(); return new Uint8Array(b).slice(0, 3).join(','); });
+    if (same !== '255,216,255') throw new Error('served photo is not a JPEG: ' + same);
+  });
+  await step('الصور: فشل الرفع يُظهر السبب ولا يترك صورة فارغة', async () => {
+    await e.goto(BASE + '/#/notes'); await e.click('[data-new] >> nth=0');
+    await e.setInputFiles('.sheet [data-file="image_id"]', { name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('this is not an image') });
+    await e.waitForSelector('.toast.err'); const msg = await e.textContent('.toast.err');
+    if (!/تعذر قراءة هذه الصورة/.test(msg)) throw new Error('unexpected message: ' + msg);
+    if (await e.$('.sheet [data-img="image_id"] img')) throw new Error('an empty photo was left in the form');
+    await e.waitForSelector('.sheet [data-img="image_id"] [data-pick]'); await e.keyboard.press('Escape');
   });
 
   const routes = ['quran', 'cycle', 'birthday', 'birthday/admin', 's/wishes', 's/outings', 's/memories', 's/visited', 's/appointments', 's/daily_tasks', 's/cravings', 's/confessions', 's/upsets', 's/joys', 's/urgent', 's/requests', 's/commitments', 's/agreements', 's/needs', 's/reminders', 'anniv', 'since', '', 'calendar', 'tasks', 'plans', 'more', 'dates', 'mood', 'places', 'bucket', 'trips', 'honeymoon', 'shopping', 'expenses', 'notes', 'settings', 'notifications'];

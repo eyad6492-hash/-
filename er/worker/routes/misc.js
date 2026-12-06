@@ -44,15 +44,29 @@ export const miscRoutes = {
     const buf = await ctx.req.arrayBuffer();
     if (!buf.byteLength) throw bad('الملف فارغ');
     if (buf.byteLength > MAX_FILE) throw new HttpError(413, 'الملف أكبر من 1.9 ميجابايت');
+    // the content must really be what it claims (no empty / corrupt "images")
+    const h = new Uint8Array(buf.slice(0, 12)), str4 = (o) => String.fromCharCode(...h.slice(o, o + 4));
+    const real = h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff ? 'image/jpeg' : h[0] === 0x89 && str4(1).startsWith('PNG') ? 'image/png' : str4(0) === 'GIF8' ? 'image/gif' : str4(0) === 'RIFF' && str4(8) === 'WEBP' ? 'image/webp' : str4(0) === '%PDF' ? 'application/pdf' : null;
+    if (!real || real !== mime) throw bad('الملف ليس صورة صالحة أو أنه تالف — اختر صورة أخرى');
     const id = newId('f_');
     await ctx.env.DB.prepare('INSERT INTO files (id, mime, size, data, private, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, mime, buf.byteLength, buf, ctx.url.searchParams.get('private') ? 1 : 0, ctx.user.id, nowISO()).run();
-    return json({ id }, 201);
+    // confirm the bytes really landed before telling the app the upload succeeded
+    const chk = await ctx.env.DB.prepare('SELECT length(data) AS n FROM files WHERE id = ?').bind(id).first();
+    if (!chk || chk.n !== buf.byteLength) { await ctx.env.DB.prepare('DELETE FROM files WHERE id = ?').bind(id).run(); throw new HttpError(500, 'تعذر حفظ الصورة بشكل كامل — حاول مرة أخرى'); }
+    return json({ id, size: buf.byteLength, mime }, 201);
   },
   'GET /api/files/:id': async (ctx) => {
     const f = await ctx.env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(ctx.params.id).first();
     if (!f || (f.private && f.created_by !== ctx.user.id)) throw notFound('الملف غير موجود');
-    return new Response(f.data, { headers: { 'content-type': f.mime, 'cache-control': 'private, max-age=31536000, immutable', 'content-disposition': f.mime === 'application/pdf' ? 'inline; filename="file.pdf"' : 'inline' } });
+    // D1 returns BLOB columns as an array of numbers — it must be turned back into raw bytes.
+    // (Passing the array straight to Response sent the text "137,80,78,…" instead of the image.)
+    const bytes = f.data instanceof ArrayBuffer ? new Uint8Array(f.data) : ArrayBuffer.isView(f.data) ? new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength) : Uint8Array.from(f.data || []);
+    if (!bytes.byteLength) throw notFound('الملف غير موجود');
+    const etag = `"${f.id}-${bytes.byteLength}"`;
+    const headers = { 'content-type': f.mime, 'content-length': String(bytes.byteLength), etag, 'cache-control': 'private, max-age=31536000, immutable', 'content-disposition': f.mime === 'application/pdf' ? 'inline; filename="file.pdf"' : 'inline' };
+    if (ctx.req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
+    return new Response(bytes, { headers });
   },
 
   // ---------- profile / settings ----------

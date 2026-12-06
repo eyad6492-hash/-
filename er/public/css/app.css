@@ -568,3 +568,11 @@ a.set-row, button.set-row { cursor: pointer; width: 100%; background: none; bord
 .q-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--sage); }
 .q-dot.scheduled { background: var(--rose); } .q-dot.done { background: var(--ok); } .q-dot.partial { background: var(--warn); } .q-dot.missed { background: var(--line2); }
 .legend .q-dot { width: 9px; height: 9px; margin-inline-end: 5px; vertical-align: 0; }
+
+/* ======================= photos: loading state ======================= */
+img[src*="/api/files/"]:not(.img-ok) { background: linear-gradient(100deg, var(--field) 30%, var(--card2) 50%, var(--field) 70%); background-size: 300% 100%; animation: imgShimmer 1.3s ease-in-out infinite; min-height: 24px; color: transparent; }
+@keyframes imgShimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+img[data-failed] { cursor: pointer; object-fit: contain !important; background: var(--field); }
+.spin { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--rose); animation: spin .8s linear infinite; vertical-align: -4px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.img-pick .ph.uploading { border-style: solid; }
