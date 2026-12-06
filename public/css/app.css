@@ -540,3 +540,29 @@ details.nd-adv > summary { list-style: none; }
 .file-actions .btn { padding: 0 6px; font-size: 12px; justify-content: center; }
 @media (max-width: 380px) { .file-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 900px) { .file-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; } .file-actions { margin-top: 0; grid-template-columns: repeat(5, auto); } }
+/* v2.2 Haraj ad tracker */
+.haraj-card { width: 100%; display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 20px; cursor: pointer; color: var(--text); font: inherit;
+  background: linear-gradient(135deg, rgba(4, 115, 192, .22), rgba(4, 115, 192, .08)); border: 2px solid rgba(4, 115, 192, .55); box-shadow: 0 10px 28px rgba(4, 115, 192, .18); }
+.haraj-card:active { transform: scale(.99); }
+.haraj-logo { width: 96px; height: 96px; flex: none; border-radius: 16%; display: block; box-shadow: 0 6px 18px rgba(4, 115, 192, .45); }
+.haraj-logo.lg { width: 120px; height: 120px; margin: 0 auto; }
+.haraj-status { font-size: 17px; font-weight: 800; margin: 2px 0; }
+.haraj-card.hj-ok { border-color: rgba(34, 197, 94, .75); } .haraj-card.hj-ok .haraj-status { color: #4ade80; }
+.haraj-card.hj-no { border-color: rgba(249, 115, 22, .8); } .haraj-card.hj-no .haraj-status { color: #fb923c; }
+.haraj-card.hj-none .haraj-status { color: var(--muted); }
+.haraj-sub { color: var(--muted); line-height: 1.6; }
+.haraj-now { padding: 12px; border-radius: 14px; text-align: center; border: 1px solid var(--border); background: var(--surface-2); }
+.haraj-now.hj-ok { background: rgba(34, 197, 94, .14); border-color: rgba(34, 197, 94, .5); color: #4ade80; }
+.haraj-now.hj-no { background: rgba(249, 115, 22, .14); border-color: rgba(249, 115, 22, .5); color: #fb923c; }
+.haraj-now .xs { color: var(--muted); margin-top: 4px; }
+.btn.haraj-yes { background: #16a34a; color: #fff; border-color: #16a34a; } .btn.haraj-not { background: rgba(249, 115, 22, .16); color: #fb923c; border-color: rgba(249, 115, 22, .55); }
+.hj-hist { gap: 10px; padding: 6px 2px; border-bottom: 1px dashed var(--border); } .hj-hist .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.hj-hist.ok .dot { background: #22c55e; } .hj-hist.no .dot { background: #f97316; }
+:root[data-theme="light"] .haraj-card.hj-ok .haraj-status { color: #15803d; } :root[data-theme="light"] .haraj-card.hj-no .haraj-status { color: #c2410c; }
+@media (min-width: 900px) { .haraj-logo { width: 110px; height: 110px; } .haraj-status { font-size: 19px; } }
+/* v2.2 review rounds */
+.rv-card { padding: 16px; border-inline-start: 4px solid var(--gold); } .rv-card.done { border-inline-start-color: #22c55e; }
+.rv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.rv-stat { background: var(--surface-2); border-radius: 12px; padding: 10px 4px; text-align: center; } .rv-stat b { display: block; font-size: 20px; } .rv-stat span { font-size: 11px; color: var(--muted); }
+@media (max-width: 360px) { .rv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.item.rv-here { border-color: rgba(245, 181, 68, .7); box-shadow: 0 0 0 1px rgba(245, 181, 68, .4) inset; }

@@ -11,13 +11,14 @@ const VAULT_KEY = Buffer.alloc(32, 7).toString('base64');
 
 fs.rmSync(STATE, { recursive: true, force: true });
 execSync(`npx wrangler d1 migrations apply DB --local --persist-to ${STATE}`, { stdio: 'ignore' });
-const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', `SETUP_TOKEN:${SETUP_TOKEN}`, '--var', `VAULT_KEY:${VAULT_KEY}`], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', 'TEST_CLOCK:1', '--var', `SETUP_TOKEN:${SETUP_TOKEN}`, '--var', `VAULT_KEY:${VAULT_KEY}`], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 let devLog = ''; dev.stdout.on('data', (d) => (devLog += d)); dev.stderr.on('data', (d) => (devLog += d));
 
+let FAKE_TODAY = null;  // simulated Saudi date (x-test-today), only honoured with TEST_CLOCK=1
 function client() {
   let cookie = '';
   return async function api(method, path, body, raw = false) {
-    const res = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', 'x-requested-with': 'mbcc', cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', 'x-requested-with': 'mbcc', cookie, ...(FAKE_TODAY ? { 'x-test-today': FAKE_TODAY } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     const sc = res.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
     if (raw) return res;
     const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
@@ -834,6 +835,97 @@ async function main() {
     ok(await owner('DELETE', `/api/files/${b.id}`), 'del');
     assert.equal(ok(await owner('GET', `/api/clients/${clientId}/files`), 'l3').items.length, 2);
     assert.equal((await fetch(BASE + s2)).status, 404);
+  });
+
+  console.log('\nv2.2 — حراج ودورات المراجعة المحفوظة');
+  await test('حراج: الحالة تُحفظ في قاعدة البيانات مع التاريخ والسجل', async () => {
+    const h0 = ok(await owner('GET', '/api/haraj'), 'get');
+    assert.equal(h0.current, null, 'no status until the user records one');
+    const h1 = ok(await owner('POST', '/api/haraj', { status: 'updated' }), 'updated');
+    assert.equal(h1.current.status, 'updated'); assert.ok(Date.now() - Date.parse(h1.current.created_at) < 60000, 'date/time recorded automatically');
+    const again = ok(await owner('GET', '/api/haraj'), 'reload');
+    assert.equal(again.current.status, 'updated', 'persists after reload'); assert.equal(again.current.id, h1.current.id);
+    const h2 = ok(await owner('POST', '/api/haraj', { status: 'not_updated' }), 'not');
+    assert.equal(h2.current.status, 'not_updated'); assert.equal(h2.last_updated.id, h1.current.id, 'last real update kept');
+    assert.equal(h2.history.length, 2);
+    assert.equal((await owner('POST', '/api/haraj', { status: 'maybe' })).status, 400);
+    assert.equal((await anon('GET', '/api/haraj')).status, 401);
+    ok(await owner('POST', '/api/haraj', { status: 'updated' }), 'back to updated');
+    const dash = ok(await owner('GET', '/api/dashboard'), 'dash'); assert.equal(dash.haraj.current.status, 'updated');
+  });
+
+  const D = (k) => addD(today, 30 + k);  // simulated future days
+  let roundA, items50;
+  await test('المراجعة: 50 عميل — مراجعة 20 ثم خروج ودخول اليوم التالي بعد منتصف الليل → العميل رقم 21', async () => {
+    FAKE_TODAY = D(0);
+    const r0 = ok(await owner('GET', '/api/review/round'), 'r0');
+    if (r0.round.status === 'active') ok(await owner('POST', '/api/review/round/finish', {}), 'close old round');
+    for (let i = 1; i <= 50; i++) ok(await owner('POST', '/api/clients', { name: `مراجعة ${String(i).padStart(2, '0')}`, followup_every: 1 }), 'c' + i);
+    FAKE_TODAY = D(1);
+    const r1 = ok(await owner('GET', '/api/review/round'), 'r1').round;
+    assert.equal(r1.status, 'active'); assert.equal(r1.reviewed, 0); assert.equal(r1.stop.number, 1);
+    roundA = r1.id; items50 = r1.items;
+    assert.ok(r1.total >= 50);
+    for (const it of items50.slice(0, 20)) ok(await owner('POST', '/api/followups', { client_id: it.client_id, rating: 'good' }), 'review');
+    ok(await owner('PUT', '/api/review/round/position', { client_id: items50[20].client_id }), 'stopped at #21');
+    // log out, then log in again on the next day at 1 AM (another session = another device)
+    ok(await owner('POST', '/api/auth/logout', {}), 'logout');
+    const dev2 = client();
+    ok(await dev2('POST', '/api/auth/login', { username: 'owner', password: 'very-strong-pass' }), 'login');
+    FAKE_TODAY = D(2);
+    const r2 = ok(await dev2('GET', '/api/review/round'), 'r2').round;
+    assert.equal(r2.id, roundA, 'same round — a new day does not reset it');
+    assert.equal(r2.reviewed, 20); assert.equal(r2.remaining, r1.total - 20);
+    assert.equal(r2.stop.number, 21); assert.equal(r2.stop.client_id, items50[20].client_id);
+    assert.equal(r2.items.filter((x) => x.status === 'reviewed').length, 20);
+    assert.ok(r2.items.slice(0, 20).every((x) => x.status === 'reviewed') && r2.items.slice(20).every((x) => x.status === 'pending'));
+    const dash = ok(await dev2('GET', '/api/dashboard'), 'dash');
+    assert.equal(dash.review[0].id, items50[20].client_id, 'dashboard continues from #21');
+    ok(await owner('POST', '/api/auth/login', { username: 'owner', password: 'very-strong-pass' }), 'relogin');
+  });
+  await test('عدم إنهاء المهمة: تمر أيام ولا يُصفَّر شيء', async () => {
+    FAKE_TODAY = D(6);
+    const r = ok(await owner('GET', '/api/review/round'), 'r').round;
+    assert.equal(r.id, roundA); assert.equal(r.reviewed, 20); assert.equal(r.stop.number, 21); assert.ok(r.days_open >= 5);
+  });
+  await test('إكمال المراجعة ثم إنهاء المهمة اليومية → دورة جديدة من البداية في اليوم التالي فقط', async () => {
+    const r = ok(await owner('GET', '/api/review/round'), 'r').round;
+    for (const it of r.items.filter((x) => x.status === 'pending')) ok(await owner('POST', '/api/followups', { client_id: it.client_id }), 'review rest');
+    const full = ok(await owner('GET', '/api/review/round'), 'full').round;
+    assert.equal(full.remaining, 0); assert.equal(full.percent, 100); assert.equal(full.status, 'active', 'not completed until the button');
+    const fin = ok(await owner('POST', '/api/review/round/finish', {}), 'finish');
+    assert.equal(fin.reviewed, full.total);
+    const same = ok(await owner('GET', '/api/review/round'), 'same day');
+    assert.equal(same.round.id, roundA); assert.equal(same.round.status, 'completed'); assert.ok(same.round.completed_at); assert.ok(same.waiting_new_day);
+    assert.equal((await owner('POST', '/api/review/round/finish', {})).status, 400);
+    FAKE_TODAY = D(7);
+    const nx = ok(await owner('GET', '/api/review/round'), 'next day');
+    assert.notEqual(nx.round.id, roundA, 'new round'); assert.equal(nx.round.status, 'active'); assert.equal(nx.round.reviewed, 0); assert.equal(nx.round.stop.number, 1);
+    const old = nx.history.find((h) => h.id === roundA);
+    assert.equal(old.status, 'completed'); assert.equal(old.reviewed, full.total); assert.equal(old.total, full.total, 'previous round kept with its counts');
+    const det = ok(await owner('GET', `/api/review/rounds/${roundA}`), 'old detail').round;
+    assert.equal(det.items.filter((x) => x.status === 'reviewed').length, full.total, 'per-client status of old rounds kept');
+  });
+  await test('إنهاء بالخطأ: إعادة الفتح في نفس اليوم، وحذف متابعة يعيد العميل للمتبقين', async () => {
+    const r = ok(await owner('GET', '/api/review/round'), 'r').round;
+    const fu = ok(await owner('POST', '/api/followups', { client_id: r.items[0].client_id }), 'fu').id;
+    ok(await owner('DELETE', `/api/followups/${fu}`), 'del fu');
+    assert.equal(ok(await owner('GET', '/api/review/round'), 'r2').round.reviewed, 0);
+    ok(await owner('POST', '/api/review/round/finish', {}), 'finish');
+    ok(await owner('POST', '/api/review/round/reopen', {}), 'reopen');
+    assert.equal(ok(await owner('GET', '/api/review/round'), 'r3').round.id, r.id);
+    ok(await owner('POST', '/api/review/round/finish', {}), 'finish2');
+    FAKE_TODAY = D(8);
+    assert.equal((await owner('POST', '/api/review/round/reopen', {})).status, 400, 'no reopen on a later day');
+    FAKE_TODAY = null;
+  });
+  await test('العملاء الجدد ينضمون لنهاية الدورة النشطة', async () => {
+    FAKE_TODAY = D(8);
+    const r = ok(await owner('GET', '/api/review/round'), 'r').round;
+    const nc = ok(await owner('POST', '/api/clients', { name: 'عميل جديد أثناء الدورة' }), 'nc').id;
+    const r2 = ok(await owner('GET', '/api/review/round'), 'r2').round;
+    assert.equal(r2.total, r.total + 1); assert.equal(r2.items[r2.items.length - 1].client_id, nc);
+    FAKE_TODAY = null;
   });
 
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');

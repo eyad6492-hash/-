@@ -84,7 +84,7 @@ export function requireUser(ctx) {
 export async function createContext(req, env) {
   const settings = await loadSettings(env);
   return {
-    req, env, url: new URL(req.url), settings, today: todayIn(settings.timezone),
+    req, env, url: new URL(req.url), settings, today: testToday(req, env) || todayIn(settings.timezone),
     user: null, session: null, perms: new Set(), params: {},
   };
 }
@@ -95,4 +95,12 @@ export async function log(ctx, action, { entity = null, entity_id = null, client
     'INSERT INTO activity_log (id, user_id, user_name, action, entity, entity_id, client_id, details, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
   ).bind(newId(), ctx.user?.id ?? null, ctx.user?.display_name ?? 'النظام', action, entity, entity_id, client_id,
     details ? String(details).slice(0, 2000) : null, nowISO()).run();
+}
+
+// Automated tests only: lets the test runner simulate another day. Inert unless the Worker is started
+// with TEST_CLOCK=1 (it is not defined in wrangler.jsonc, so production ignores the header).
+function testToday(req, env) {
+  if (env.TEST_CLOCK !== '1') return null;
+  const h = req.headers.get('x-test-today');
+  return /^\d{4}-\d{2}-\d{2}$/.test(h || '') ? h : null;
 }

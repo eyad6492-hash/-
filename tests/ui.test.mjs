@@ -245,6 +245,36 @@ try {
     const cv = await page.evaluate(async (id) => (await (await fetch(`/api/clients/${id}`)).json()), qcid);
     if (cv.dues[0].status === 'paid' || !cv.payments.find((p) => p.id === pid)?.voided_at) errors.push('[void] payment not voided properly');
   }
+  // v2.2: Haraj button on the dashboard
+  await page.goto(`${BASE}/#/`); await wait(1200);
+  if (!(await page.locator('.haraj-card img[src="/img/haraj.png"]').count())) errors.push('[haraj] logo button missing on dashboard');
+  await page.locator('.haraj-card').scrollIntoViewIfNeeded(); await shot('130-haraj-card');
+  await page.click('[data-haraj]'); await page.waitForSelector('.sheet [data-hset="updated"]'); await wait(300); await shot('131-haraj-sheet');
+  await page.click('.sheet [data-hset="updated"]'); await wait(1500);
+  const hc = await page.locator('.haraj-card').getAttribute('class');
+  if (!hc.includes('hj-ok')) errors.push('[haraj] status not green after update: ' + hc);
+  await page.reload(); await page.waitForSelector('.haraj-card'); await wait(800);
+  const hc2 = await page.locator('.haraj-card').getAttribute('class'); const ht = await page.textContent('.haraj-card');
+  if (!hc2.includes('hj-ok') || !ht.includes('آخر تحديث') || !ht.includes('الساعة')) errors.push('[haraj] status/time not kept after reload: ' + ht);
+  await shot('132-haraj-updated');
+  // v2.2: review round — review 2 clients, pause, reload → continue from client #3; then finish
+  await page.goto(`${BASE}/#/followup`); await wait(1200); await shot('133-review-round');
+  const rv0 = await page.evaluate(async () => (await (await fetch('/api/review/round')).json()).round);
+  if (rv0.status === 'active' && rv0.remaining >= 3) {
+    await page.click('[data-start]'); await wait(1200);
+    for (let k = 0; k < 2; k++) { await page.click('[data-save]'); await wait(1300); }
+    await shot('134-review-wizard'); await page.click('#main a.link[href="#/followup"]'); await wait(1000);
+    await page.reload(); await page.waitForSelector('.rv-card'); await wait(800); await shot('135-review-resume');
+    const rv1 = await page.evaluate(async () => (await (await fetch('/api/review/round')).json()).round);
+    if (rv1.reviewed !== rv0.reviewed + 2) errors.push(`[review] reviewed ${rv0.reviewed} → ${rv1.reviewed}`);
+    const thirdId = rv0.items.filter((x) => x.status === 'pending')[2]?.client_id;
+    if (rv1.stop?.client_id !== thirdId) errors.push('[review] stop point not saved: ' + JSON.stringify(rv1.stop));
+    if (!(await page.textContent('[data-start]')).includes('استكمال')) errors.push('[review] no «استكمال المراجعة» button');
+    await page.click('[data-finish]'); await wait(400); await page.click('.sheet [data-ok]'); await wait(1500); await shot('136-review-finished');
+    const fin = await page.evaluate(async () => (await (await fetch('/api/review/round')).json()));
+    if (fin.round.status !== 'completed' || !fin.waiting_new_day) errors.push('[review] finish not recorded');
+    if (!(await page.textContent('.rv-card')).includes('مكتملة')) errors.push('[review] status not shown as completed');
+  } else errors.push('[review] expected an active round with clients, got ' + JSON.stringify({ s: rv0.status, r: rv0.remaining }));
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });
   const dp = await desk.newPage(); dp.on('pageerror', (e) => errors.push(`[desktop] ${e.message}`));

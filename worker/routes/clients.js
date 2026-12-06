@@ -225,7 +225,7 @@ export const clientRoutes = {
     const c = await getClient(ctx, ctx.params.id);
     const db = ctx.env.DB;
     await db.prepare('DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id = ?)').bind(c.id).run();
-    await db.batch([db.prepare('DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id = ?)').bind(c.id), db.prepare('DELETE FROM issued_files WHERE client_id = ?').bind(c.id)]);
+    await db.batch([db.prepare('DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id = ?)').bind(c.id), db.prepare('DELETE FROM issued_files WHERE client_id = ?').bind(c.id), db.prepare('DELETE FROM review_round_items WHERE client_id = ?').bind(c.id)]);
     await db.batch([
       db.prepare('DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id = ?)').bind(c.id),
       ...['subscriptions', 'freezes', 'payments', 'campaign_snapshots', 'campaigns', 'followups', 'reports', 'vault_entries', 'checklist_entries', 'quick_checks'].map((t) => db.prepare(`DELETE FROM ${t} WHERE client_id = ?`).bind(c.id)),

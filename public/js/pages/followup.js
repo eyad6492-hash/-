@@ -1,52 +1,85 @@
-import { html, raw, icon, mount, logo, date, empty, toast, esc, n } from '../ui.js';
-import { get, post } from '../api.js';
-import { can, setTitle, go, state } from '../app.js';
+import { html, raw, icon, mount, logo, date, dateTime, empty, toast, esc, n, confirmBox } from '../ui.js';
+import { get, post, put } from '../api.js';
+import { can, setTitle, go, state, refresh } from '../app.js';
 import { RATINGS, CAMPAIGN_STATUS } from '../shared.js';
 import { RATE_BADGE } from './client.js';
 import { goalLabel } from '../goals.js';
 
 export default async function followupPage(main, _p, q, stale) {
   setTitle('المتابعة اليومية');
-  const [queue, hist, ck] = await Promise.all([get('/api/followups/queue'), get('/api/followups'), get('/api/checklist').catch(() => ({ trials: [] }))]);
+  const [queue, hist, ck, rd] = await Promise.all([get('/api/followups/queue'), get('/api/followups'), get('/api/checklist').catch(() => ({ trials: [] })), get('/api/review/round')]);
   if (stale()) return;
-  const due = queue.items.filter((c) => c.due);
+  const R = rd.round;
   if (q.client) return runWizard(main, queue, queue.items.filter((c) => c.id === q.client).length ? queue.items.filter((c) => c.id === q.client) : [{ id: q.client, name: '' }], true);
-  if (q.start) return runWizard(main, queue, due, false);
+  if (q.start) {
+    if (R.status !== 'active') { toast('مهمة المراجعة مكتملة — تبدأ دورة جديدة غدًا'); return go('#/followup'); }
+    // continue from the saved stop point, then any earlier clients that were skipped
+    const at = R.stop ? R.stop.number - 1 : 0;
+    const order = [...R.items.slice(at), ...R.items.slice(0, at)].filter((x) => x.status === 'pending').map((x) => ({ id: x.client_id, name: x.name, number: x.number }));
+    return runWizard(main, queue, order, false, R);
+  }
 
-  const doneToday = queue.items.filter((c) => c.done_today);
+  const active = R.status === 'active';
+  const pending = R.items.filter((x) => x.status === 'pending'), done = R.items.filter((x) => x.status === 'reviewed');
+  const stat = (v, l, col) => html`<div class="rv-stat"><b class="num" style="color:${col}">${v}</b><span>${l}</span></div>`;
   mount(main, html`
-    <div class="cta-review" data-start style="padding:18px">
-      <span class="ic">${icon('calendarCheck', 'xl')}</span>
-      <div class="grow"><div class="bold" style="font-size:18px">ابدأ مراجعة اليوم</div>
-        <div class="muted small">${due.length ? `${due.length} عميل مطلوب مراجعتهم اليوم` : 'لا يوجد عملاء بانتظار المراجعة 🎉'} • تمت مراجعة ${doneToday.length}</div>
-        <div class="progress" style="margin-top:8px"><i style="width:${due.length + doneToday.length ? (doneToday.length / (due.length + doneToday.length)) * 100 : 100}%"></i></div></div>
-      ${icon('chevL')}</div>
+    <div class="card rv-card ${active ? '' : 'done'}">
+      <div class="row between"><b style="font-size:16px">${icon('calendarCheck', 'sm')} مهمة المراجعة اليومية</b>
+        <span class="badge ${active ? 'b-gold' : 'b-green'}" style="font-size:13px">${active ? 'قيد التنفيذ' : 'مكتملة ✓'}</span></div>
+      <div class="xs muted" style="margin-top:4px">بدأت ${date(R.start_date)}${active && R.days_open ? ` — مستمرة منذ ${R.days_open === 1 ? 'يوم' : `${R.days_open} أيام`} (يُحفظ تقدمك حتى تُنهي المهمة)` : ''}${!active && R.completed_at ? ` • أُنهيت ${dateTime(R.completed_at)}` : ''}</div>
+      <div class="rv-grid">${stat(R.total, 'إجمالي العملاء', 'var(--text)')}${stat(R.reviewed, 'تمت مراجعتهم', '#4ade80')}${stat(R.remaining, 'المتبقون', '#fb7185')}${stat(`${R.percent}%`, 'نسبة الإنجاز', 'var(--cyan)')}</div>
+      <div class="progress" style="margin-top:10px"><i style="width:${R.percent}%"></i></div>
+      <div class="kvlist" style="margin-top:12px">
+        <div><span>آخر عميل وصلت إليه</span><span>${R.stop ? html`<b>${R.stop.name}</b> <span class="muted">(#${R.stop.number})</span>` : active ? 'تمت مراجعة الجميع' : '—'}</span></div>
+        <div><span>آخر مراجعة</span><span>${R.last_reviewed ? html`${R.last_reviewed.name} — ${dateTime(R.last_reviewed.at)}` : '—'}</span></div>
+        <div><span>آخر نشاط</span><span>${R.last_activity_at ? dateTime(R.last_activity_at) : '—'}</span></div></div>
+      ${active ? html`<div class="stack" style="gap:8px;margin-top:14px">
+          ${pending.length ? html`<button class="btn primary lg block" data-start>${icon('play')} ${R.reviewed ? `استكمال المراجعة${R.stop ? ` — من ${R.stop.name}` : ''}` : 'ابدأ المراجعة'}</button>` : html`<div class="success-banner">${icon('checkCircle')} راجعت كل العملاء — اضغط «إنهاء مهمة المراجعة اليومية»</div>`}
+          <button class="btn success lg block" data-finish>${icon('checkCircle')} إنهاء مهمة المراجعة اليومية</button></div>
+        <p class="xs muted" style="margin:8px 2px 0">لا تُصفَّر المراجعة بدخول يوم جديد. تبدأ دورة جديدة فقط بعد الضغط على «إنهاء مهمة المراجعة اليومية» ثم دخول يوم جديد.</p>`
+      : html`<div class="success-banner" style="margin-top:14px">${icon('checkCircle')} أنهيت المهمة — تبدأ دورة مراجعة جديدة من العميل الأول ${rd.waiting_new_day ? 'غدًا' : 'الآن'}.</div>
+        ${rd.waiting_new_day ? html`<button class="btn ghost block" style="margin-top:8px" data-reopen>${icon('rotate', 'sm')} إعادة فتح المهمة (إذا أنهيتها بالخطأ)</button>` : ''}`}
+    </div>
     ${ck.trials?.length ? html`<div class="section"><div class="section-head"><h3>${icon('sparkles', 'sm')} عملاء التجارب — مراجعة اليوم (${ck.trials.filter((x) => x.checked).length}/${ck.trials.length})</h3></div>
       <div class="list grid-auto">${ck.trials.map((t) => html`<a class="item trial-row ${t.checked ? 'checked' : ''}" href="#/trials/${t.id}">${logo(t)}<div class="it-body"><div class="it-title">${t.name} – تجربة إعلانية</div>
         <div class="it-sub">اليوم ${t.day_no} من ${t.days} • ${t.days_left === 0 ? 'تنتهي اليوم' : t.days_left === 1 ? 'متبقي يوم واحد' : t.days_left === 2 ? 'متبقي يومان' : `متبقي ${t.days_left} أيام`} • تنتهي ${date(t.end_date)}</div>
         <div class="xs muted">${t.ad_goal ? `🎯 ${goalLabel(t.ad_goal, t.ad_goal_label)}` : 'بدون هدف محدد'}${t.notes ? ` • 📝 ${t.notes}` : ''}</div></div>
         <span class="badge ${t.checked ? 'b-green' : 'b-cyan'}">${t.checked ? '✓ تمت' : 'راجِع'}</span></a>`)}</div></div>` : ''}
-    <div class="section"><div class="section-head"><h3>قائمة مراجعة اليوم (${due.length})</h3></div>
-      <div class="list grid-auto">${due.length ? due.map((c) => html`<a class="item" href="#/followup?client=${c.id}">${logo(c)}<div class="it-body"><div class="it-title">${c.name}</div><div class="it-sub">${c.platforms.join(' / ') || '—'} • ${c.campaigns} حملة • آخر متابعة ${c.last_followup ? date(c.last_followup) : 'لا يوجد'}</div></div><span class="badge b-pink">مراجعة</span></a>`) : empty('أنجزت كل المراجعات المطلوبة اليوم', 'checkCircle')}</div></div>
-    ${doneToday.length ? html`<div class="section"><div class="section-head"><h3>تمت مراجعتهم اليوم (${doneToday.length})</h3></div><div class="list grid-auto">${doneToday.map((c) => html`<a class="item" href="#/clients/${c.id}?tab=followups">${logo(c)}<div class="it-body"><div class="it-title">${c.name}</div></div><span class="badge b-green">${icon('check', 'sm')} تم</span></a>`)}</div></div>` : ''}
+    ${active ? html`<div class="section"><div class="section-head"><h3>المتبقون في هذه الدورة (${pending.length})</h3></div>
+      <div class="list grid-auto">${pending.length ? pending.map((c) => html`<a class="item ${R.stop?.client_id === c.client_id ? 'rv-here' : ''}" href="#/followup?client=${c.client_id}">${logo(c)}<div class="it-body"><div class="it-title"><span class="muted num">#${c.number}</span> ${c.name}</div><div class="it-sub">${c.platforms.join(' / ') || '—'}</div></div>${R.stop?.client_id === c.client_id ? html`<span class="badge b-gold">توقفت هنا</span>` : html`<span class="badge b-pink">مراجعة</span>`}</a>`) : empty('لا يوجد عملاء متبقون في هذه الدورة', 'checkCircle')}</div></div>` : ''}
+    ${done.length ? html`<div class="section"><div class="section-head"><h3>تمت مراجعتهم في هذه الدورة (${done.length})</h3></div><div class="list grid-auto">${done.map((c) => html`<a class="item" href="#/clients/${c.client_id}?tab=followups">${logo(c)}<div class="it-body"><div class="it-title"><span class="muted num">#${c.number}</span> ${c.name}</div><div class="it-sub">${dateTime(c.reviewed_at)}</div></div><span class="badge b-green">${icon('check', 'sm')} تم</span></a>`)}</div></div>` : ''}
+    <div class="section"><div class="section-head"><h3>${icon('history', 'sm')} سجل دورات المراجعة</h3></div>
+      <div class="list">${rd.history.map((h) => html`<div class="item" style="cursor:default"><span class="logo sm ${h.status === 'active' ? 'qc-gold' : 'qc-green'}">${icon(h.status === 'active' ? 'clock' : 'checkCircle', 'sm')}</span><div class="it-body"><div class="it-title">${date(h.start_date)}${h.completed_date && h.completed_date !== h.start_date ? ` ← ${date(h.completed_date)}` : ''}</div><div class="it-sub">${h.reviewed} من ${h.total} عميل${h.completed_at ? ` • أُنهيت ${dateTime(h.completed_at)}` : ' • قيد التنفيذ'}</div></div><span class="badge ${h.status === 'active' ? 'b-gold' : 'b-green'}">${h.status === 'active' ? 'قيد التنفيذ' : 'مكتملة'}</span></div>`)}</div></div>
     <div class="section"><div class="section-head"><h3>السجل التاريخي</h3></div>
       <div class="list">${hist.items.length ? hist.items.slice(0, 60).map((f) => html`<a class="item" href="#/clients/${f.client_id}?tab=followups">${logo({ name: f.client_name, logo: f.logo }, 'sm')}<div class="it-body"><div class="it-title">${f.client_name}</div><div class="it-sub">${date(f.date)} • ${f.user_name || ''}${f.notes ? ' • ' + f.notes : ''}</div></div>${f.rating ? html`<span class="badge ${RATE_BADGE[f.rating]}">${RATINGS[f.rating]}</span>` : ''}</a>`) : empty('لا يوجد سجل بعد', 'history')}</div></div>`);
-  main.querySelector('[data-start]').addEventListener('click', () => (due.length ? go('#/followup?start=1') : toast('لا يوجد عملاء بانتظار المراجعة')));
+  main.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-start]')) return go('#/followup?start=1');
+    if (e.target.closest('[data-finish]')) {
+      const msg = R.remaining ? `ما زال ${R.remaining} عميل لم تتم مراجعتهم. إنهاء المهمة يسجلها مكتملة (${R.reviewed} من ${R.total})، وتبدأ دورة جديدة من البداية في اليوم التالي. متأكد؟` : `إنهاء مهمة المراجعة اليومية؟ (${R.reviewed} من ${R.total}) — تبدأ دورة جديدة في اليوم التالي.`;
+      if (!(await confirmBox(msg, { ok: 'إنهاء المهمة', title: 'إنهاء مهمة المراجعة اليومية' }))) return;
+      try { const r = await post('/api/review/round/finish', {}); toast(`✅ تم إنهاء مهمة المراجعة — ${r.reviewed} من ${r.total}`); refresh(); } catch (err) { toast(err.message, 'err'); }
+      return;
+    }
+    if (e.target.closest('[data-reopen]')) { try { await post('/api/review/round/reopen', {}); toast('أُعيد فتح مهمة المراجعة'); refresh(); } catch (err) { toast(err.message, 'err'); } }
+  });
 }
 
-async function runWizard(main, queue, list, single) {
+async function runWizard(main, queue, list, single, round = null) {
   if (!list.length) { toast('لا يوجد عملاء بانتظار المراجعة'); return go('#/followup'); }
-  let i = 0;
+  let i = 0, reviewedNow = 0;
   const checklist = (queue.checklist || []).map((l) => (typeof l === 'string' ? l : l.label));
   const step = async () => {
     const c0 = list[i];
+    if (round) put('/api/review/round/position', { client_id: c0.id }).catch(() => {});  // remember the stop point (server-side)
     const d = await get(`/api/clients/${c0.id}`);
     const c = d.client;
     const camps = (d.campaigns || []).filter((k) => !['ended'].includes(k.status));
     const st = { items: checklist.map((label) => ({ label, value: 'na' })), rating: null };
-    setTitle(single ? `متابعة ${c.name}` : `مراجعة اليوم ${i + 1}/${list.length}`);
+    const doneBefore = round ? round.reviewed + reviewedNow : 0;
+    setTitle(single ? `متابعة ${c.name}` : round ? `المراجعة — العميل #${c0.number} من ${round.total}` : `مراجعة اليوم ${i + 1}/${list.length}`);
     mount(main, html`
-      ${!single ? html`<div class="row" style="margin-bottom:10px"><div class="progress grow"><i style="width:${(i / list.length) * 100}%"></i></div><span class="small muted num">${i + 1}/${list.length}</span></div>` : ''}
+      ${!single ? html`<div class="row" style="margin-bottom:6px"><div class="progress grow"><i style="width:${round ? (doneBefore / round.total) * 100 : (i / list.length) * 100}%"></i></div><span class="small muted num">${round ? `${doneBefore}/${round.total}` : `${i + 1}/${list.length}`}</span></div>
+        ${round ? html`<div class="row between xs muted" style="margin-bottom:10px"><span>العميل #${c0.number} • تمت ${doneBefore} • متبقي ${round.total - doneBefore}</span><a class="link" href="#/followup">${icon('pause', 'sm')} توقف مؤقت</a></div>` : ''}` : ''}
       <div class="card"><div class="row">${logo(c)}<div class="grow"><div class="bold" style="font-size:17px">${c.name}</div><div class="muted small">${c.platforms.join(' / ')} • ميزانية يومية ${c.daily_budget ? n(c.daily_budget) : '—'} • آخر متابعة ${c.last_followup ? date(c.last_followup) : 'لا يوجد'}</div></div><a class="btn sm ghost" href="#/clients/${c.id}">${icon('user', 'sm')}</a></div></div>
       ${camps.length ? html`<div class="section card"><div class="section-head"><h3>الحملات التي تمت مراجعتها</h3></div><div class="stack" style="gap:6px">${camps.map((k) => html`<label class="check" style="justify-content:space-between;padding:6px 2px"><span><input type="checkbox" data-camp value="${k.id}" checked> ${k.name} <span class="muted xs">(${k.platform})</span></span><span class="badge b-gray">${CAMPAIGN_STATUS[k.status]}</span></label>`)}</div></div>` : ''}
       <div class="section"><div class="section-head"><h3>قائمة المتابعة</h3><button class="link" data-all-yes>الكل ✓</button></div>
@@ -83,7 +116,7 @@ async function runWizard(main, queue, list, single) {
             notes: main.querySelector('[data-notes]').value, actions: main.querySelector('[data-actions]').value,
             tasks: (main.querySelector('[data-tasks]')?.value || '').split('\n').map((t) => t.trim()).filter(Boolean).map((title) => ({ title, priority: st.rating === 'urgent' ? 'urgent' : 'medium' })),
           });
-          toast(`تم حفظ متابعة ${c.name}`);
+          toast(`تم حفظ متابعة ${c.name}`); reviewedNow++;
           main.removeEventListener('click', onClick); next();
         } catch (err) { toast(err.message, 'err'); sv.disabled = false; }
       }
@@ -93,7 +126,7 @@ async function runWizard(main, queue, list, single) {
   const next = () => {
     i++;
     if (single) return go(`#/clients/${list[0].id}?tab=followups`);
-    if (i >= list.length) { toast('🎉 أنهيت مراجعة اليوم'); return go('#/followup'); }
+    if (i >= list.length) { toast(round ? '🎉 وصلت لنهاية القائمة — اضغط «إنهاء مهمة المراجعة اليومية» عند الانتهاء' : '🎉 أنهيت مراجعة اليوم'); return go('#/followup'); }
     window.scrollTo(0, 0); step();
   };
   await step();

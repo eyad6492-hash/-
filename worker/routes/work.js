@@ -3,6 +3,7 @@ import { log, need, can } from '../lib/context.js';
 import { addDays, addMonths } from '../lib/shim.js';
 import { CAMPAIGN_STATUS, TASK_PRIORITY, TASK_STATUS, RECURRENCE, RATINGS } from '../../public/js/shared.js';
 import { getClient } from './clients.js';
+import { markReviewed } from './review.js';
 
 function campFields(b) {
   return {
@@ -242,6 +243,7 @@ export const workRoutes = {
       stmts.push(ctx.env.DB.prepare(ti.sql).bind(...ti.args));
     }
     await ctx.env.DB.batch(stmts);
+    if (row.status === 'done') await markReviewed(ctx, c.id, row.id);
     await log(ctx, 'متابعة يومية', { entity: 'followup', entity_id: row.id, client_id: c.id, details: `${c.name} — ${RATINGS[row.rating] || 'بدون تقييم'}${tasks.length ? ` — ${tasks.length} مهمة` : ''}` });
     return json({ id: row.id });
   },
@@ -249,7 +251,8 @@ export const workRoutes = {
     need(ctx, 'followups.manage');
     const f = await ctx.env.DB.prepare('SELECT * FROM followups WHERE id = ?').bind(ctx.params.id).first();
     if (!f) throw notFound();
-    await ctx.env.DB.prepare('DELETE FROM followups WHERE id = ?').bind(f.id).run();
+    await ctx.env.DB.batch([ctx.env.DB.prepare('DELETE FROM followups WHERE id = ?').bind(f.id),
+      ctx.env.DB.prepare("UPDATE review_round_items SET status = 'pending', reviewed_at = NULL, followup_id = NULL WHERE followup_id = ? AND round_id IN (SELECT id FROM review_rounds WHERE status = 'active')").bind(f.id)]);
     await log(ctx, 'حذف متابعة', { entity: 'followup', entity_id: f.id, client_id: f.client_id, details: f.date });
     return json({ ok: true });
   },

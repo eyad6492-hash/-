@@ -3,6 +3,7 @@ import { dueLabel } from '../shared.js';
 import { get, put } from '../api.js';
 import { state, can, setTitle, setBell, go, avatarSrc } from '../app.js';
 import { chart, donut } from '../charts.js';
+import { harajCard, openHaraj } from '../haraj.js';
 
 let range = '6m', custom = {};
 
@@ -20,13 +21,15 @@ export default async function dashboard(main, _p, _q, stale) {
     ...d.review.map((c) => ({ kind: 'review', id: c.id, title: c.name, sub: c.campaigns ? `مراجعة ${c.campaigns} حملة والتكلفة` : 'مراجعة الحساب والحملات', c })),
     ...d.tasks.map((t) => ({ kind: 'task', id: t.id, title: t.title, sub: [t.client_name, t.due_date < d.today ? 'متأخرة' : null].filter(Boolean).join(' • '), late: t.due_date < d.today, c: { name: t.client_name || t.title } })),
   ];
-  const totalToday = d.review.length + d.followed_today;
+  const rr = d.review_round;
 
   mount(main, html`
     <div class="hello">
       <div class="grow"><h2>${greet} 👋 ${state.user.display_name}</h2><p>مركز إدارة حملاتك الإعلانية — ${dateShort(d.today)}</p></div>
       <img class="avatar" style="width:52px;height:52px" src="${avatarSrc()}" alt="">
     </div>
+
+    <div class="section" data-haraj-wrap style="margin-top:0">${harajCard(d.haraj)}</div>
 
     <div class="tiles">
       ${tile('إجمالي العملاء', s.clients_total, 'users', 't-purple', '#/clients')}
@@ -39,8 +42,9 @@ export default async function dashboard(main, _p, _q, stale) {
 
     ${can('followups.manage') ? html`<div class="section"><div class="cta-review" data-start>
       <span class="ic">${icon('calendarCheck', 'lg')}</span>
-      <div class="grow"><div class="bold">ابدأ مراجعة اليوم</div><div class="muted small">${d.review.length ? `${d.review.length} عميل بانتظار المراجعة` : 'أنهيت مراجعة جميع العملاء اليوم ✨'}</div>
-        <div class="progress" style="margin-top:8px"><i style="width:${totalToday ? Math.round((d.followed_today / totalToday) * 100) : 100}%"></i></div></div>
+      <div class="grow"><div class="bold">${!rr ? 'ابدأ مراجعة اليوم' : rr.status === 'completed' ? 'مهمة المراجعة مكتملة ✅' : rr.reviewed ? 'استكمال المراجعة' : 'ابدأ مراجعة اليوم'}</div>
+        <div class="muted small">${!rr ? '' : rr.status === 'completed' ? `راجعت ${rr.reviewed} من ${rr.total} — تبدأ دورة جديدة غدًا` : `تمت ${rr.reviewed} من ${rr.total} • متبقي ${rr.remaining}${rr.stop ? ` • توقفت عند ${rr.stop.name} (#${rr.stop.number})` : ''}${rr.days_open ? ` • بدأت ${date(rr.start_date)}` : ''}`}</div>
+        <div class="progress" style="margin-top:8px"><i style="width:${rr ? rr.percent : 0}%"></i></div></div>
       ${icon('chevL')}</div></div>` : ''}
 
     <div class="section card">
@@ -112,7 +116,8 @@ export default async function dashboard(main, _p, _q, stale) {
 
   main.addEventListener('click', async (e) => {
     const t = e.target;
-    if (t.closest('[data-start]')) return go('#/followup?start=1');
+    if (t.closest('[data-haraj]')) { const r = await openHaraj(); if (r) mount(main.querySelector('[data-haraj-wrap]'), harajCard(r)); return; }
+    if (t.closest('[data-start]')) return go(rr?.status === 'active' && rr.remaining ? '#/followup?start=1' : '#/followup');
     if (t.closest('[data-new-payment]')) { const F = await import('../forms.js'); if (await F.paymentForm({})) { const { refresh } = await import('../app.js'); refresh(); } return; }
     const al = t.closest('[data-link]'); if (al) return go(al.dataset.link);
     if (t.closest('[data-more-alerts]')) { const { sheet } = await import('../ui.js'); return sheet({ title: 'كل التنبيهات', body: html`<div class="stack" style="gap:6px">${d.alerts.map((a) => html`<a class="alert-item" href="${a.link || (a.client_id ? `#/clients/${a.client_id}` : '#/')}"><span class="lv lv-${a.level}"></span><span class="grow">${a.text}</span></a>`)}</div>`, onMount: (el, close) => el.addEventListener('click', (ev) => ev.target.closest('a') && close()) }); }

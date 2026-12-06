@@ -6,6 +6,7 @@ import { encryptWithPassphrase, decryptWithPassphrase, encryptVault, decryptVaul
 import { TASK_PRIORITY } from '../../public/js/shared.js';
 import { upcomingRows, checklistItems, entryStatus, trialsForDate } from './v11.js';
 import { trialState } from '../lib/shim.js';
+import { ensureRound, roundView, harajState } from './review.js';
 
 const monthStart = (d) => d.slice(0, 8) + '01';
 
@@ -33,7 +34,7 @@ function buckets(from, to, unit) {
   return out;
 }
 
-const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'report_images', 'issued_files', 'issued_file_chunks', 'activity_log'];
+const EXPORT_TABLES = ['settings', 'categories', 'trials', 'clients', 'subscriptions', 'freezes', 'payments', 'campaigns', 'campaign_snapshots', 'followups', 'tasks', 'reports', 'service_templates', 'quotes', 'checklist_entries', 'quick_checks', 'trial_checks', 'payment_receipts', 'report_images', 'issued_files', 'issued_file_chunks', 'review_rounds', 'review_round_items', 'haraj_updates', 'activity_log'];
 const DEMO_TABLES = ['quick_checks', 'checklist_entries', 'vault_entries', 'campaign_snapshots', 'freezes', 'payments', 'followups', 'tasks', 'reports', 'quotes', 'campaigns', 'subscriptions', 'clients', 'service_templates', 'trials'];
 
 async function tableColumns(db, t) {
@@ -137,6 +138,17 @@ export const systemRoutes = {
     const review = cur.filter((c) => c.status === 'active' || (!pause && c.status === 'frozen'))
       .filter((c) => !lastFu[c.id] || addDays(lastFu[c.id], c.followup_every || 1) <= t)
       .map((c) => ({ id: c.id, name: c.name, store_name: c.store_name, logo: c.logo, platforms: c.platforms, campaigns: c.campaigns_active }));
+    // v2.2: the review list comes from the persistent round (continues from where the user stopped)
+    let reviewRound = null;
+    if (can(ctx, 'followups.manage')) {
+      const rv = await roundView(ctx, await ensureRound(ctx));
+      const byId = Object.fromEntries(cur.map((c) => [c.id, c]));
+      const start = rv.stop ? rv.stop.number - 1 : 0;
+      const pending = rv.status === 'active' ? [...rv.items.slice(start), ...rv.items.slice(0, start)].filter((x) => x.status === 'pending') : [];
+      review.splice(0, review.length, ...pending.map((x) => ({ id: x.client_id, name: x.name, store_name: x.store_name, logo: x.logo, platforms: x.platforms, campaigns: byId[x.client_id]?.campaigns_active || 0 })));
+      const { items: _i, ...summary } = rv;
+      reviewRound = summary;
+    }
     const { results: tasks } = await db.prepare("SELECT t.id, t.title, t.priority, t.due_date, t.client_id, c.name client_name FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.due_date <= ? AND t.status NOT IN ('done','cancelled') ORDER BY t.due_date, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 30").bind(t).all();
     const followedToday = (await one('SELECT COUNT(DISTINCT client_id) n FROM followups WHERE date = ?', t)).n;
     const recvToday = money ? (await one('SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE date = ? AND voided_at IS NULL', t)) : null;
@@ -144,7 +156,7 @@ export const systemRoutes = {
     stats.received_today = recvToday?.v ?? null; stats.received_today_count = recvToday?.n ?? null;
     stats.payments_due_today = money ? up.filter((r) => r.status === 'due').length : null;
     const upcoming = up.filter((r) => r.next_due && r.status !== 'frozen').slice(0, 8).map((r) => ({ client_id: r.client_id, name: r.name, next_due: r.next_due, days_to_due: r.days_to_due, amount_due: r.status === 'late' ? r.owed_now || r.amount_due : r.amount_due, status: r.status }));
-    return json({ today: t, stats, alerts: alerts.slice(0, 60), review, tasks, followed_today: followedToday, trial_follow: trialFollow, upcoming, recent_payments: recent });
+    return json({ today: t, stats, alerts: alerts.slice(0, 60), review, review_round: reviewRound, haraj: await harajState(ctx, 1), tasks, followed_today: followedToday, trial_follow: trialFollow, upcoming, recent_payments: recent });
   },
 
   'GET /api/dashboard/charts': async (ctx) => {
@@ -408,7 +420,7 @@ export const systemRoutes = {
   'POST /api/demo/clear': async (ctx) => {
     need(ctx, 'settings.manage');
     const db = ctx.env.DB;
-    const stmts = [db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM issued_files WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
+    const stmts = [db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM issued_files WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM review_round_items WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
     stmts.push(db.prepare("DELETE FROM activity_log WHERE client_id LIKE 'demo_%'"));
     await db.batch(stmts);
     await log(ctx, 'حذف البيانات التجريبية', { entity: 'demo' });
