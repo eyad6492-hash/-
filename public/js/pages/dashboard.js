@@ -3,7 +3,7 @@ import { dueLabel } from '../shared.js';
 import { get, put } from '../api.js';
 import { state, can, setTitle, setBell, go, avatarSrc } from '../app.js';
 import { chart, donut } from '../charts.js';
-import { harajCard, openHaraj } from '../haraj.js';
+import { harajCard, openHaraj, loadHaraj } from '../haraj.js';
 
 let range = '6m', custom = {};
 
@@ -114,9 +114,18 @@ export default async function dashboard(main, _p, _q, stale) {
       <div data-charts style="margin-top:10px"><div class="skeleton" style="height:220px"></div></div>
     </div>`);
 
+  // Haraj status follows the database: refresh it whenever the app comes back to the screen (other device, PWA resume)
+  let harajNow = d.haraj;
+  const syncHaraj = async () => {
+    const wrap = main.querySelector('[data-haraj-wrap]');
+    if (!wrap?.isConnected) { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', onVis); return; }
+    try { harajNow = await loadHaraj(); if (!wrap.querySelector('.hj-fail')) mount(wrap, harajCard(harajNow)); } catch { /* keep current view */ }
+  };
+  const onVis = () => { if (document.visibilityState === 'visible') syncHaraj(); };
+  document.addEventListener('visibilitychange', onVis); window.addEventListener('focus', onVis);
   main.addEventListener('click', async (e) => {
     const t = e.target;
-    if (t.closest('[data-haraj]')) { const r = await openHaraj(); if (r) mount(main.querySelector('[data-haraj-wrap]'), harajCard(r)); return; }
+    if (t.closest('[data-haraj]')) { const r = await openHaraj(); if (r) { harajNow = r.state || harajNow; mount(main.querySelector('[data-haraj-wrap]'), harajCard(harajNow, r.failed)); } return; }
     if (t.closest('[data-start]')) return go(rr?.status === 'active' && rr.remaining ? '#/followup?start=1' : '#/followup');
     if (t.closest('[data-new-payment]')) { const F = await import('../forms.js'); if (await F.paymentForm({})) { const { refresh } = await import('../app.js'); refresh(); } return; }
     const al = t.closest('[data-link]'); if (al) return go(al.dataset.link);

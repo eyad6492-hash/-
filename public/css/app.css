@@ -548,17 +548,18 @@ details.nd-adv > summary { list-style: none; }
 .haraj-logo.lg { width: 120px; height: 120px; margin: 0 auto; }
 .haraj-status { font-size: 17px; font-weight: 800; margin: 2px 0; }
 .haraj-card.hj-ok { border-color: rgba(34, 197, 94, .75); } .haraj-card.hj-ok .haraj-status { color: #4ade80; }
-.haraj-card.hj-no { border-color: rgba(249, 115, 22, .8); } .haraj-card.hj-no .haraj-status { color: #fb923c; }
-.haraj-card.hj-none .haraj-status { color: var(--muted); }
+.haraj-card.hj-ok { background: linear-gradient(135deg, rgba(34, 197, 94, .22), rgba(4, 115, 192, .08)); }
+.haraj-card.hj-no { border-color: rgba(244, 63, 94, .85); background: linear-gradient(135deg, rgba(244, 63, 94, .22), rgba(4, 115, 192, .08)); box-shadow: 0 10px 28px rgba(244, 63, 94, .2); }
+.haraj-card.hj-no .haraj-status { color: #fb7185; }
 .haraj-sub { color: var(--muted); line-height: 1.6; }
 .haraj-now { padding: 12px; border-radius: 14px; text-align: center; border: 1px solid var(--border); background: var(--surface-2); }
 .haraj-now.hj-ok { background: rgba(34, 197, 94, .14); border-color: rgba(34, 197, 94, .5); color: #4ade80; }
-.haraj-now.hj-no { background: rgba(249, 115, 22, .14); border-color: rgba(249, 115, 22, .5); color: #fb923c; }
+.haraj-now.hj-no { background: rgba(244, 63, 94, .14); border-color: rgba(244, 63, 94, .5); color: #fb7185; }
 .haraj-now .xs { color: var(--muted); margin-top: 4px; }
-.btn.haraj-yes { background: #16a34a; color: #fff; border-color: #16a34a; } .btn.haraj-not { background: rgba(249, 115, 22, .16); color: #fb923c; border-color: rgba(249, 115, 22, .55); }
+.btn.haraj-yes { background: #16a34a; color: #fff; border-color: #16a34a; } .btn.haraj-not { background: rgba(244, 63, 94, .16); color: #fb7185; border-color: rgba(244, 63, 94, .55); }
 .hj-hist { gap: 10px; padding: 6px 2px; border-bottom: 1px dashed var(--border); } .hj-hist .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.hj-hist.ok .dot { background: #22c55e; } .hj-hist.no .dot { background: #f97316; }
-:root[data-theme="light"] .haraj-card.hj-ok .haraj-status { color: #15803d; } :root[data-theme="light"] .haraj-card.hj-no .haraj-status { color: #c2410c; }
+.hj-hist.ok .dot { background: #22c55e; } .hj-hist.no .dot { background: #f43f5e; }
+:root[data-theme="light"] .haraj-card.hj-ok .haraj-status { color: #15803d; } :root[data-theme="light"] .haraj-card.hj-no .haraj-status { color: #be123c; }
 @media (min-width: 900px) { .haraj-logo { width: 110px; height: 110px; } .haraj-status { font-size: 19px; } }
 /* v2.2 review rounds */
 .rv-card { padding: 16px; border-inline-start: 4px solid var(--gold); } .rv-card.done { border-inline-start-color: #22c55e; }

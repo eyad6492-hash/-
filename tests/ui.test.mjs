@@ -20,7 +20,8 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ ...devices['Pixel 7'], locale: 'ar-SA', timezoneId: 'Asia/Riyadh' });
 const page = await ctx.newPage();
 page.on('pageerror', (e) => errors.push(`[pageerror] ${page.url()} ${e.message}`));
-page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${page.url()} ${m.text()}`); });
+let expect500 = false;  // a deliberately simulated server failure (Haraj test)
+page.on('console', (m) => { if (m.type() === 'error' && !(expect500 && m.text().includes('status of 500'))) errors.push(`[console] ${page.url()} ${m.text()}`); });
 const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png`, fullPage: process.env.FULL === '1' });
 
 try {
@@ -249,7 +250,29 @@ try {
   await page.goto(`${BASE}/#/`); await wait(1200);
   if (!(await page.locator('.haraj-card img[src="/img/haraj.png"]').count())) errors.push('[haraj] logo button missing on dashboard');
   await page.locator('.haraj-card').scrollIntoViewIfNeeded(); await shot('130-haraj-card');
-  await page.click('[data-haraj]'); await page.waitForSelector('.sheet [data-hset="updated"]'); await wait(300); await shot('131-haraj-sheet');
+  const cls = async () => page.locator('.haraj-card').getAttribute('class');
+  const hjCount = async () => page.evaluate(async () => (await (await fetch('/api/haraj?limit=100')).json()).history.length);
+  if (!(await cls()).includes('hj-no')) errors.push('[haraj] nothing recorded yet should be red');
+  // «لم يتم» → red with ⚠️
+  await page.click('[data-haraj]'); await page.waitForSelector('.sheet [data-hset="not_updated"]'); await wait(300); await shot('131-haraj-sheet');
+  await page.click('.sheet [data-hset="not_updated"]'); await wait(1500);
+  if (!(await cls()).includes('hj-no') || !(await page.textContent('.haraj-card')).includes('⚠️ لم يتم تحديث إعلان حراج')) errors.push('[haraj] not-updated state not red/⚠️');
+  await shot('132a-haraj-not-updated');
+  // failed save → red + failure message, nothing recorded as updated
+  const n0 = await hjCount();
+  expect500 = true;
+  await page.route('**/api/haraj', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'خطأ في الخادم' }) }) : r.continue()));
+  await page.click('[data-haraj]'); await page.waitForSelector('.sheet [data-hset="updated"]'); await wait(300);
+  await page.click('.sheet [data-hset="updated"]'); await wait(1200); await shot('132b-haraj-fail-sheet');
+  if (!(await page.textContent('.sheet')).includes('فشل تحديث إعلان حراج')) errors.push('[haraj] failure not shown in sheet');
+  await page.keyboard.press('Escape'); await wait(600);
+  await page.unroute('**/api/haraj'); expect500 = false;
+  const fc = await cls(), ft = await page.textContent('.haraj-card');
+  if (fc.includes('hj-ok') || !fc.includes('hj-fail') || !ft.includes('فشل')) errors.push('[haraj] failed update not red: ' + fc);
+  if ((await hjCount()) !== n0) errors.push('[haraj] failed update was recorded');
+  await shot('132c-haraj-failed');
+  // real success → green only after the database confirms
+  await page.click('[data-haraj]'); await page.waitForSelector('.sheet [data-hset="updated"]'); await wait(300);
   await page.click('.sheet [data-hset="updated"]'); await wait(1500);
   const hc = await page.locator('.haraj-card').getAttribute('class');
   if (!hc.includes('hj-ok')) errors.push('[haraj] status not green after update: ' + hc);
@@ -257,6 +280,13 @@ try {
   const hc2 = await page.locator('.haraj-card').getAttribute('class'); const ht = await page.textContent('.haraj-card');
   if (!hc2.includes('hj-ok') || !ht.includes('آخر تحديث') || !ht.includes('الساعة')) errors.push('[haraj] status/time not kept after reload: ' + ht);
   await shot('132-haraj-updated');
+  // state changed on another device → shown when the app comes back to the screen, without reloading
+  await page.evaluate(() => fetch('/api/haraj', { method: 'POST', headers: { 'x-requested-with': 'mbcc', 'content-type': 'application/json' }, body: JSON.stringify({ status: 'not_updated' }) }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await wait(1200);
+  if (!(await cls()).includes('hj-no')) errors.push('[haraj] card did not follow the database on resume');
+  await page.evaluate(() => fetch('/api/haraj', { method: 'POST', headers: { 'x-requested-with': 'mbcc', 'content-type': 'application/json' }, body: JSON.stringify({ status: 'updated' }) }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await wait(1200);
+  if (!(await cls()).includes('hj-ok')) errors.push('[haraj] card did not turn green on resume');
   // v2.2: review round — review 2 clients, pause, reload → continue from client #3; then finish
   await page.goto(`${BASE}/#/followup`); await wait(1200); await shot('133-review-round');
   const rv0 = await page.evaluate(async () => (await (await fetch('/api/review/round')).json()).round);
