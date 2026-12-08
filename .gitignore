@@ -9,3 +9,4 @@ test-results/
 screenshots/
 worker/.static/
 worker/static.gen.js
+*.zip
