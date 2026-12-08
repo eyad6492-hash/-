@@ -6,7 +6,7 @@ import { encryptWithPassphrase, decryptWithPassphrase, encryptVault, decryptVaul
 import { TASK_PRIORITY } from '../../public/js/shared.js';
 import { upcomingRows, checklistItems, entryStatus, trialsForDate } from './v11.js';
 import { trialState } from '../lib/shim.js';
-import { ensureRound, roundView, harajState } from './review.js';
+import { currentRound, roundView, harajState } from './review.js';
 
 const monthStart = (d) => d.slice(0, 8) + '01';
 
@@ -141,7 +141,8 @@ export const systemRoutes = {
     // v2.2: the review list comes from the persistent round (continues from where the user stopped)
     let reviewRound = null;
     if (can(ctx, 'followups.manage')) {
-      const rv = await roundView(ctx, await ensureRound(ctx));
+      const cr = await currentRound(ctx);
+      const rv = cr ? await roundView(ctx, cr) : { status: 'none', items: [], total: 0, reviewed: 0, remaining: 0, percent: 0, stop: null };
       const byId = Object.fromEntries(cur.map((c) => [c.id, c]));
       const start = rv.stop ? rv.stop.number - 1 : 0;
       const pending = rv.status === 'active' ? [...rv.items.slice(start), ...rv.items.slice(0, start)].filter((x) => x.status === 'pending') : [];

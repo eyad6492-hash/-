@@ -288,9 +288,15 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await wait(1200);
   if (!(await cls()).includes('hj-ok')) errors.push('[haraj] card did not turn green on resume');
   // v2.2: review round — review 2 clients, pause, reload → continue from client #3; then finish
-  await page.goto(`${BASE}/#/followup`); await wait(1200); await shot('133-review-round');
-  const rv0 = await page.evaluate(async () => (await (await fetch('/api/review/round')).json()).round);
-  if (rv0.status === 'active' && rv0.remaining >= 3) {
+  await page.goto(`${BASE}/#/followup`); await wait(1200);
+  const rget = () => page.evaluate(async () => (await (await fetch('/api/review/round')).json()));
+  if ((await rget()).round?.status !== 'active') {
+    if (!(await page.locator('[data-new-round]').count())) errors.push('[review] no «بدء مراجعة جديدة» button when no round is active');
+    await page.click('[data-new-round]'); await wait(400); await page.click('.sheet [data-ok]'); await wait(1500);
+  }
+  await shot('133-review-round');
+  const rv0 = (await rget()).round;
+  if (rv0?.status === 'active' && rv0.remaining >= 3) {
     await page.click('[data-start]'); await wait(1200);
     for (let k = 0; k < 2; k++) { await page.click('[data-save]'); await wait(1300); }
     await shot('134-review-wizard'); await page.click('#main a.link[href="#/followup"]'); await wait(1000);
@@ -302,8 +308,16 @@ try {
     if (!(await page.textContent('[data-start]')).includes('استكمال')) errors.push('[review] no «استكمال المراجعة» button');
     await page.click('[data-finish]'); await wait(400); await page.click('.sheet [data-ok]'); await wait(1500); await shot('136-review-finished');
     const fin = await page.evaluate(async () => (await (await fetch('/api/review/round')).json()));
-    if (fin.round.status !== 'completed' || !fin.waiting_new_day) errors.push('[review] finish not recorded');
+    if (fin.round.status !== 'completed' || !fin.can_start) errors.push('[review] finish not recorded');
     if (!(await page.textContent('.rv-card')).includes('مكتملة')) errors.push('[review] status not shown as completed');
+    // manual new round: counter back to 0 of all clients, starts at client #1, old round kept in history
+    await page.click('[data-new-round]'); await wait(400); await page.click('.sheet [data-ok]'); await wait(1500); await shot('137-review-new-round');
+    const nw = await rget();
+    if (nw.round.id === rv0.id || nw.round.reviewed !== 0 || nw.round.stop?.number !== 1 || nw.round.total !== nw.clients_now) errors.push('[review] new round wrong: ' + JSON.stringify({ r: nw.round.reviewed, s: nw.round.stop, t: nw.round.total }));
+    if (!nw.history.some((h) => h.id === rv0.id && h.status === 'completed')) errors.push('[review] previous round missing from history');
+    if (!(await page.textContent('.rv-card')).includes('قيد التنفيذ')) errors.push('[review] new round not shown as active');
+    await page.click(`[data-round="${rv0.id}"]`); await wait(800); await shot('138-review-round-detail');
+    if (!(await page.locator('.sheet').count())) errors.push('[review] history row does not open details');
   } else errors.push('[review] expected an active round with clients, got ' + JSON.stringify({ s: rv0.status, r: rv0.remaining }));
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });

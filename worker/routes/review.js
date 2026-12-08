@@ -2,56 +2,65 @@
 //
 // Rules of a review round:
 //  * The round keeps every client's status (pending / reviewed) and the client where the user stopped.
-//  * A new calendar day NEVER resets it. Only «إنهاء مهمة المراجعة اليومية» completes it.
-//  * After a completed round, a new one starts on the next Saudi day (on first visit), from the first client.
-//  * Completed rounds and their items are kept as history.
+//  * A new calendar day NEVER resets it, and a new round NEVER starts by itself.
+//  * The round becomes «مكتملة» when every client is reviewed, or when the user presses «إنهاء مهمة المراجعة اليومية».
+//  * Only the «بدء مراجعة جديدة» button starts the next round: all clients again, counter back to zero.
+//  * Completed rounds and their per-client items are kept as history.
 import { bad, json, newId, notFound, nowISO, oneOf, readJson, str, intOrNull } from '../lib/util.js';
 import { log, need } from '../lib/context.js';
-import { addDays } from '../lib/shim.js';
 import { parseArr } from '../lib/util.js';
 
 const db = (ctx) => ctx.env.DB;
+const statusesSql = (ctx) => (ctx.settings.freeze_pause_work ? "('active')" : "('active','frozen')");
 
-/** Clients that are due for a review today (same rule as the daily follow-up queue). */
-async function dueClients(ctx) {
-  const pause = !!ctx.settings.freeze_pause_work;
-  const statuses = pause ? "('active')" : "('active','frozen')";
-  const { results } = await db(ctx).prepare(`SELECT c.id, c.name, c.followup_every, c.created_at,
-      (SELECT MAX(date) FROM followups f WHERE f.client_id = c.id) AS last_followup
-    FROM clients c WHERE c.status IN ${statuses} ORDER BY c.name`).all();
-  return results.filter((c) => !c.last_followup || addDays(c.last_followup, c.followup_every || 1) <= ctx.today);
+/** Every client that belongs in a review round (active, plus frozen unless frozen work is paused). */
+async function roundClients(ctx) {
+  const { results } = await db(ctx).prepare(`SELECT id, name FROM clients WHERE status IN ${statusesSql(ctx)} ORDER BY name`).all();
+  return results;
 }
 
 async function activeRound(ctx) {
   return db(ctx).prepare("SELECT * FROM review_rounds WHERE status = 'active'").first();
 }
 
-/**
- * Returns the current round, creating one only when there is no active round and the last round
- * was completed on an earlier day (or there has never been one).
- */
-export async function ensureRound(ctx) {
+/** The active round, or else the latest one (completed). Never creates a round. Null when none exists yet. */
+export async function currentRound(ctx) {
   let round = await activeRound(ctx);
-  if (!round) {
-    const last = await db(ctx).prepare('SELECT * FROM review_rounds ORDER BY started_at DESC LIMIT 1').first();
-    if (last && last.status === 'completed' && last.completed_date >= ctx.today) return last;  // finished today → wait for tomorrow
-    const due = await dueClients(ctx);
-    const id = newId('rr_'), now = nowISO();
-    const stmts = [db(ctx).prepare("INSERT OR IGNORE INTO review_rounds (id, status, start_date, started_at, started_by, last_client_id, last_activity_at) VALUES (?, 'active', ?, ?, ?, ?, NULL)")
-      .bind(id, ctx.today, now, ctx.user?.id || null, due[0]?.id || null)];
-    due.forEach((c, i) => stmts.push(db(ctx).prepare('INSERT OR IGNORE INTO review_round_items (round_id, client_id, position, status) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM review_rounds WHERE id = ?)').bind(id, c.id, i, 'pending', id)));
-    await db(ctx).batch(stmts);
-    round = await activeRound(ctx);  // another request may have created it first — use whichever exists
-    if (round?.id === id) await log(ctx, 'بدء دورة مراجعة جديدة', { entity: 'review', entity_id: id, details: `${due.length} عميل — ${ctx.today}` });
-  } else {
-    // clients added after the round started join at the end (their review is still needed)
-    const { results: fresh } = await db(ctx).prepare(`SELECT id FROM clients WHERE status IN ${ctx.settings.freeze_pause_work ? "('active')" : "('active','frozen')"} AND created_at > ?
-      AND id NOT IN (SELECT client_id FROM review_round_items WHERE round_id = ?) ORDER BY created_at`).bind(round.started_at, round.id).all();
-    if (fresh.length) {
-      const mx = (await db(ctx).prepare('SELECT COALESCE(MAX(position), -1) m FROM review_round_items WHERE round_id = ?').bind(round.id).first()).m;
-      await db(ctx).batch(fresh.map((c, i) => db(ctx).prepare("INSERT OR IGNORE INTO review_round_items (round_id, client_id, position, status) VALUES (?, ?, ?, 'pending')").bind(round.id, c.id, mx + 1 + i)));
-    }
+  if (!round) return db(ctx).prepare('SELECT * FROM review_rounds ORDER BY started_at DESC LIMIT 1').first();
+  // clients added after the round started join at the end (their review is still needed)
+  const { results: fresh } = await db(ctx).prepare(`SELECT id FROM clients WHERE status IN ${statusesSql(ctx)} AND created_at > ?
+    AND id NOT IN (SELECT client_id FROM review_round_items WHERE round_id = ?) ORDER BY created_at`).bind(round.started_at, round.id).all();
+  if (fresh.length) {
+    const mx = (await db(ctx).prepare('SELECT COALESCE(MAX(position), -1) m FROM review_round_items WHERE round_id = ?').bind(round.id).first()).m;
+    await db(ctx).batch(fresh.map((c, i) => db(ctx).prepare("INSERT OR IGNORE INTO review_round_items (round_id, client_id, position, status) VALUES (?, ?, ?, 'pending')").bind(round.id, c.id, mx + 1 + i)));
   }
+  await completeIfDone(ctx, round);
+  return (await db(ctx).prepare('SELECT * FROM review_rounds WHERE id = ?').bind(round.id).first());
+}
+
+/** Marks an active round «مكتملة» once every client in it has been reviewed. */
+async function completeIfDone(ctx, round) {
+  const c = await db(ctx).prepare("SELECT COUNT(*) total, SUM(CASE WHEN i.status = 'reviewed' THEN 1 ELSE 0 END) reviewed FROM review_round_items i JOIN clients c ON c.id = i.client_id WHERE i.round_id = ?").bind(round.id).first();
+  if (!c.total || c.reviewed < c.total) return false;
+  const now = nowISO();
+  const r = await db(ctx).prepare("UPDATE review_rounds SET status = 'completed', completed_at = ?, completed_date = ?, completed_by = ?, total_at_finish = ?, reviewed_at_finish = ?, last_activity_at = COALESCE(last_activity_at, ?) WHERE id = ? AND status = 'active'")
+    .bind(now, ctx.today, ctx.user?.id || null, c.total, c.reviewed, now, round.id).run();
+  if (r.meta?.changes) await log(ctx, 'اكتمال دورة المراجعة', { entity: 'review', entity_id: round.id, details: `تمت مراجعة ${c.reviewed} من ${c.total} — بدأت ${round.start_date}` });
+  return true;
+}
+
+/** «بدء مراجعة جديدة»: a fresh round over all clients, from the first one. Only when no round is in progress. */
+async function startRound(ctx) {
+  if (await activeRound(ctx)) throw bad('يوجد دورة مراجعة قيد التنفيذ — أكملها أو أنهِها أولًا');
+  const list = await roundClients(ctx);
+  if (!list.length) throw bad('لا يوجد عملاء نشطون للمراجعة');
+  const id = newId('rr_'), now = nowISO();
+  const stmts = [db(ctx).prepare("INSERT OR IGNORE INTO review_rounds (id, status, start_date, started_at, started_by, last_client_id) VALUES (?, 'active', ?, ?, ?, ?)")
+    .bind(id, ctx.today, now, ctx.user.id, list[0].id)];
+  list.forEach((c, i) => stmts.push(db(ctx).prepare("INSERT OR IGNORE INTO review_round_items (round_id, client_id, position, status) SELECT ?, ?, ?, 'pending' WHERE EXISTS (SELECT 1 FROM review_rounds WHERE id = ?)").bind(id, c.id, i, id)));
+  await db(ctx).batch(stmts);
+  const round = await activeRound(ctx);  // a double tap creates nothing twice: the unique «one active round» index keeps the first
+  if (round?.id === id) await log(ctx, 'بدء مراجعة جديدة', { entity: 'review', entity_id: id, details: `${list.length} عميل — ${ctx.today}` });
   return round;
 }
 
@@ -70,8 +79,9 @@ export async function roundView(ctx, round, { items = true } = {}) {
   }
   const cur = lastIdx >= 0 ? results[lastIdx] : null;
   const lastReviewed = results.filter((r) => r.reviewed_at).sort((a, b) => b.reviewed_at.localeCompare(a.reviewed_at))[0] || null;
+  const number = (await db(ctx).prepare('SELECT COUNT(*) n FROM review_rounds WHERE started_at <= ?').bind(round.started_at).first()).n;
   return {
-    id: round.id, status: round.status, start_date: round.start_date, started_at: round.started_at,
+    id: round.id, number, status: round.status, start_date: round.start_date, started_at: round.started_at,
     completed_at: round.completed_at, completed_date: round.completed_date,
     total: round.status === 'completed' && round.total_at_finish != null ? round.total_at_finish : total,
     reviewed: round.status === 'completed' && round.reviewed_at_finish != null ? round.reviewed_at_finish : reviewed,
@@ -90,23 +100,32 @@ export async function markReviewed(ctx, clientId, followupId) {
   if (!round) return;
   const now = nowISO();
   const r = await db(ctx).prepare("UPDATE review_round_items SET status = 'reviewed', reviewed_at = ?, followup_id = ? WHERE round_id = ? AND client_id = ? AND status = 'pending'").bind(now, followupId, round.id, clientId).run();
-  if (r.meta?.changes) await db(ctx).prepare('UPDATE review_rounds SET last_activity_at = ? WHERE id = ?').bind(now, round.id).run();
+  if (r.meta?.changes) {
+    await db(ctx).prepare('UPDATE review_rounds SET last_activity_at = ? WHERE id = ?').bind(now, round.id).run();
+    await completeIfDone(ctx, round);  // 23 of 23 → «مكتملة»
+  }
 }
 
 export const reviewRoutes = {
   'GET /api/review/round': async (ctx) => {
     need(ctx, 'followups.manage');
-    const round = await ensureRound(ctx);
-    const { results: hist } = await db(ctx).prepare(`SELECT r.id, r.status, r.start_date, r.started_at, r.completed_at, r.completed_date, r.total_at_finish, r.reviewed_at_finish,
+    const round = await currentRound(ctx);
+    const { results: hist } = await db(ctx).prepare(`SELECT r.id, r.status, (SELECT COUNT(*) FROM review_rounds p WHERE p.started_at <= r.started_at) AS number, r.start_date, r.started_at, r.completed_at, r.completed_date, r.total_at_finish, r.reviewed_at_finish,
         (SELECT COUNT(*) FROM review_round_items i WHERE i.round_id = r.id) AS total_now, (SELECT COUNT(*) FROM review_round_items i WHERE i.round_id = r.id AND i.status = 'reviewed') AS reviewed_now
       FROM review_rounds r ORDER BY r.started_at DESC LIMIT 30`).all();
     return json({
-      today: ctx.today, round: await roundView(ctx, round),
-      // a round completed today: the next one begins tomorrow
-      waiting_new_day: round.status === 'completed' && round.completed_date >= ctx.today,
-      history: hist.map((h) => ({ id: h.id, status: h.status, start_date: h.start_date, started_at: h.started_at, completed_at: h.completed_at, completed_date: h.completed_date,
+      today: ctx.today, round: round ? await roundView(ctx, round) : null,
+      can_start: !round || round.status === 'completed',          // «بدء مراجعة جديدة» — never automatic
+      can_reopen: !!round && round.status === 'completed' && round.completed_date === ctx.today && (round.reviewed_at_finish ?? 0) < (round.total_at_finish ?? 0),
+      clients_now: (await roundClients(ctx)).length,
+      history: hist.map((h) => ({ id: h.id, number: h.number, status: h.status, start_date: h.start_date, started_at: h.started_at, completed_at: h.completed_at, completed_date: h.completed_date,
         total: h.total_at_finish ?? h.total_now, reviewed: h.reviewed_at_finish ?? h.reviewed_now })),
     });
+  },
+  'POST /api/review/round/start': async (ctx) => {
+    need(ctx, 'followups.manage');
+    const round = await startRound(ctx);
+    return json({ ok: true, round: await roundView(ctx, round) });
   },
   // Remember where the user is (the client on screen) — survives logout, other devices and new days.
   'PUT /api/review/round/position': async (ctx) => {
@@ -136,6 +155,7 @@ export const reviewRoutes = {
     if (await activeRound(ctx)) throw bad('توجد دورة مراجعة قيد التنفيذ بالفعل');
     const last = await db(ctx).prepare('SELECT * FROM review_rounds ORDER BY started_at DESC LIMIT 1').first();
     if (!last || last.status !== 'completed' || last.completed_date !== ctx.today) throw bad('يمكن إعادة فتح المهمة في نفس يوم إنهائها فقط');
+    if ((last.reviewed_at_finish ?? 0) >= (last.total_at_finish ?? 0)) throw bad('الدورة مكتملة بمراجعة جميع العملاء — ابدأ مراجعة جديدة');
     await db(ctx).prepare("UPDATE review_rounds SET status = 'active', completed_at = NULL, completed_date = NULL, completed_by = NULL, total_at_finish = NULL, reviewed_at_finish = NULL WHERE id = ?").bind(last.id).run();
     await log(ctx, 'إعادة فتح مهمة المراجعة', { entity: 'review', entity_id: last.id, details: last.start_date });
     return json({ ok: true });

@@ -856,19 +856,29 @@ async function main() {
 
   const D = (k) => addD(today, 30 + k);  // simulated future days
   let roundA, items50;
-  await test('المراجعة: 50 عميل — مراجعة 20 ثم خروج ودخول اليوم التالي بعد منتصف الليل → العميل رقم 21', async () => {
+  await test('المراجعة: لا تُنشأ دورة تلقائيًا — فقط بزر «بدء مراجعة جديدة»', async () => {
     FAKE_TODAY = D(0);
     const r0 = ok(await owner('GET', '/api/review/round'), 'r0');
-    if (r0.round.status === 'active') ok(await owner('POST', '/api/review/round/finish', {}), 'close old round');
+    if (r0.round?.status === 'active') ok(await owner('POST', '/api/review/round/finish', {}), 'close old round');
     for (let i = 1; i <= 50; i++) ok(await owner('POST', '/api/clients', { name: `مراجعة ${String(i).padStart(2, '0')}`, followup_every: 1 }), 'c' + i);
     FAKE_TODAY = D(1);
+    const g = ok(await owner('GET', '/api/review/round'), 'g');
+    assert.notEqual(g.round?.status, 'active', 'a new day never starts a round by itself'); assert.equal(g.can_start, true);
+    const before = g.history.length;
+    const st = ok(await owner('POST', '/api/review/round/start', {}), 'start').round;
+    assert.equal(st.status, 'active'); assert.equal(st.reviewed, 0); assert.equal(st.stop.number, 1); assert.equal(st.total, g.clients_now);
+    assert.equal((await owner('POST', '/api/review/round/start', {})).status, 400, 'second start while active is refused');
+    const h = ok(await owner('GET', '/api/review/round'), 'h');
+    assert.equal(h.history.length, before + 1, 'exactly one new round'); assert.equal(h.history.filter((x) => x.status === 'active').length, 1);
+    assert.equal(new Set(h.round.items.map((x) => x.client_id)).size, h.round.items.length, 'no duplicate clients');
+  });
+  await test('المراجعة: 50 عميل — مراجعة 20 ثم خروج ودخول اليوم التالي بعد منتصف الليل → العميل رقم 21', async () => {
     const r1 = ok(await owner('GET', '/api/review/round'), 'r1').round;
     assert.equal(r1.status, 'active'); assert.equal(r1.reviewed, 0); assert.equal(r1.stop.number, 1);
     roundA = r1.id; items50 = r1.items;
     assert.ok(r1.total >= 50);
     for (const it of items50.slice(0, 20)) ok(await owner('POST', '/api/followups', { client_id: it.client_id, rating: 'good' }), 'review');
     ok(await owner('PUT', '/api/review/round/position', { client_id: items50[20].client_id }), 'stopped at #21');
-    // log out, then log in again on the next day at 1 AM (another session = another device)
     ok(await owner('POST', '/api/auth/logout', {}), 'logout');
     const dev2 = client();
     ok(await dev2('POST', '/api/auth/login', { username: 'owner', password: 'very-strong-pass' }), 'login');
@@ -877,7 +887,6 @@ async function main() {
     assert.equal(r2.id, roundA, 'same round — a new day does not reset it');
     assert.equal(r2.reviewed, 20); assert.equal(r2.remaining, r1.total - 20);
     assert.equal(r2.stop.number, 21); assert.equal(r2.stop.client_id, items50[20].client_id);
-    assert.equal(r2.items.filter((x) => x.status === 'reviewed').length, 20);
     assert.ok(r2.items.slice(0, 20).every((x) => x.status === 'reviewed') && r2.items.slice(20).every((x) => x.status === 'pending'));
     const dash = ok(await dev2('GET', '/api/dashboard'), 'dash');
     assert.equal(dash.review[0].id, items50[20].client_id, 'dashboard continues from #21');
@@ -888,39 +897,65 @@ async function main() {
     const r = ok(await owner('GET', '/api/review/round'), 'r').round;
     assert.equal(r.id, roundA); assert.equal(r.reviewed, 20); assert.equal(r.stop.number, 21); assert.ok(r.days_open >= 5);
   });
-  await test('إكمال المراجعة ثم إنهاء المهمة اليومية → دورة جديدة من البداية في اليوم التالي فقط', async () => {
+  let fullTotal;
+  await test('مراجعة جميع العملاء → حالة مكتملة تلقائيًا، ولا دورة جديدة في الأيام التالية', async () => {
     const r = ok(await owner('GET', '/api/review/round'), 'r').round;
     for (const it of r.items.filter((x) => x.status === 'pending')) ok(await owner('POST', '/api/followups', { client_id: it.client_id }), 'review rest');
-    const full = ok(await owner('GET', '/api/review/round'), 'full').round;
-    assert.equal(full.remaining, 0); assert.equal(full.percent, 100); assert.equal(full.status, 'active', 'not completed until the button');
-    const fin = ok(await owner('POST', '/api/review/round/finish', {}), 'finish');
-    assert.equal(fin.reviewed, full.total);
-    const same = ok(await owner('GET', '/api/review/round'), 'same day');
-    assert.equal(same.round.id, roundA); assert.equal(same.round.status, 'completed'); assert.ok(same.round.completed_at); assert.ok(same.waiting_new_day);
+    const full = ok(await owner('GET', '/api/review/round'), 'full');
+    fullTotal = full.round.total;
+    assert.equal(full.round.id, roundA); assert.equal(full.round.status, 'completed'); assert.equal(full.round.reviewed, full.round.total); assert.equal(full.round.percent, 100);
+    assert.ok(full.round.completed_at); assert.equal(full.can_start, true); assert.equal(full.can_reopen, false, 'a fully reviewed round cannot be reopened');
     assert.equal((await owner('POST', '/api/review/round/finish', {})).status, 400);
-    FAKE_TODAY = D(7);
-    const nx = ok(await owner('GET', '/api/review/round'), 'next day');
-    assert.notEqual(nx.round.id, roundA, 'new round'); assert.equal(nx.round.status, 'active'); assert.equal(nx.round.reviewed, 0); assert.equal(nx.round.stop.number, 1);
-    const old = nx.history.find((h) => h.id === roundA);
-    assert.equal(old.status, 'completed'); assert.equal(old.reviewed, full.total); assert.equal(old.total, full.total, 'previous round kept with its counts');
+    assert.equal((await owner('POST', '/api/review/round/reopen', {})).status, 400);
+    FAKE_TODAY = D(9);
+    const later = ok(await owner('GET', '/api/review/round'), 'later');
+    assert.equal(later.round.id, roundA, 'still the completed round — nothing automatic'); assert.equal(later.round.status, 'completed');
+    const dash = ok(await owner('GET', '/api/dashboard'), 'dash'); assert.equal(dash.review_round.status, 'completed'); assert.equal(dash.review.length, 0);
+  });
+  let roundB;
+  await test('بدء مراجعة جديدة → دورة لجميع العملاء من 0 ومن العميل الأول، والسابقة محفوظة', async () => {
+    const st = ok(await owner('POST', '/api/review/round/start', {}), 'start').round;
+    roundB = st.id;
+    assert.notEqual(st.id, roundA); assert.equal(st.reviewed, 0); assert.equal(st.remaining, st.total); assert.equal(st.stop.number, 1);
+    assert.equal(st.items[0].status, 'pending'); assert.ok(st.items.every((x) => x.status === 'pending'));
+    const g = ok(await owner('GET', '/api/review/round'), 'g');
+    assert.equal(g.round.id, roundB); assert.equal(g.round.number, g.history.find((x) => x.id === roundA).number + 1);
+    const old = g.history.find((h) => h.id === roundA);
+    assert.equal(old.status, 'completed'); assert.equal(old.reviewed, fullTotal); assert.equal(old.total, fullTotal, 'previous round kept with its counts');
     const det = ok(await owner('GET', `/api/review/rounds/${roundA}`), 'old detail').round;
-    assert.equal(det.items.filter((x) => x.status === 'reviewed').length, full.total, 'per-client status of old rounds kept');
+    assert.equal(det.items.filter((x) => x.status === 'reviewed').length, fullTotal, 'per-client status of old rounds kept');
+    assert.ok(det.items.every((x) => x.reviewed_at));
   });
   await test('إنهاء بالخطأ: إعادة الفتح في نفس اليوم، وحذف متابعة يعيد العميل للمتبقين', async () => {
     const r = ok(await owner('GET', '/api/review/round'), 'r').round;
     const fu = ok(await owner('POST', '/api/followups', { client_id: r.items[0].client_id }), 'fu').id;
+    assert.equal(ok(await owner('GET', '/api/review/round'), 'r1').round.reviewed, 1);
     ok(await owner('DELETE', `/api/followups/${fu}`), 'del fu');
     assert.equal(ok(await owner('GET', '/api/review/round'), 'r2').round.reviewed, 0);
-    ok(await owner('POST', '/api/review/round/finish', {}), 'finish');
+    ok(await owner('POST', '/api/review/round/finish', {}), 'finish partial');
+    const f = ok(await owner('GET', '/api/review/round'), 'f');
+    assert.equal(f.round.status, 'completed'); assert.equal(f.can_reopen, true); assert.equal(f.can_start, true);
     ok(await owner('POST', '/api/review/round/reopen', {}), 'reopen');
     assert.equal(ok(await owner('GET', '/api/review/round'), 'r3').round.id, r.id);
     ok(await owner('POST', '/api/review/round/finish', {}), 'finish2');
-    FAKE_TODAY = D(8);
+    FAKE_TODAY = D(10);
     assert.equal((await owner('POST', '/api/review/round/reopen', {})).status, 400, 'no reopen on a later day');
-    FAKE_TODAY = null;
+  });
+  await test('دورات متتالية: 3 دورات دون فقدان بيانات أو تكرار', async () => {
+    const ids = new Set([roundA, roundB]);
+    for (let k = 0; k < 3; k++) {
+      const st = ok(await owner('POST', '/api/review/round/start', {}), 'start' + k).round;
+      assert.ok(!ids.has(st.id)); ids.add(st.id); assert.equal(st.reviewed, 0);
+      for (const it of st.items.slice(0, 2)) ok(await owner('POST', '/api/followups', { client_id: it.client_id }), 'rv');
+      if (k < 2) ok(await owner('POST', '/api/review/round/finish', {}), 'fin' + k);
+    }
+    const g = ok(await owner('GET', '/api/review/round'), 'g');
+    assert.equal(g.round.reviewed, 2); assert.equal(g.round.status, 'active');
+    for (const id of ids) assert.equal(g.history.filter((h) => h.id === id).length, 1, 'each round listed once');
+    assert.equal(g.history.find((h) => h.id === roundA).reviewed, fullTotal, 'first round untouched');
+    const nums = g.history.map((h) => h.number); assert.equal(new Set(nums).size, nums.length, 'unique round numbers');
   });
   await test('العملاء الجدد ينضمون لنهاية الدورة النشطة', async () => {
-    FAKE_TODAY = D(8);
     const r = ok(await owner('GET', '/api/review/round'), 'r').round;
     const nc = ok(await owner('POST', '/api/clients', { name: 'عميل جديد أثناء الدورة' }), 'nc').id;
     const r2 = ok(await owner('GET', '/api/review/round'), 'r2').round;

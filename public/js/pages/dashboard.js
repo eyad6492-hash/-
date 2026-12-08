@@ -42,8 +42,8 @@ export default async function dashboard(main, _p, _q, stale) {
 
     ${can('followups.manage') ? html`<div class="section"><div class="cta-review" data-start>
       <span class="ic">${icon('calendarCheck', 'lg')}</span>
-      <div class="grow"><div class="bold">${!rr ? 'ابدأ مراجعة اليوم' : rr.status === 'completed' ? 'مهمة المراجعة مكتملة ✅' : rr.reviewed ? 'استكمال المراجعة' : 'ابدأ مراجعة اليوم'}</div>
-        <div class="muted small">${!rr ? '' : rr.status === 'completed' ? `راجعت ${rr.reviewed} من ${rr.total} — تبدأ دورة جديدة غدًا` : `تمت ${rr.reviewed} من ${rr.total} • متبقي ${rr.remaining}${rr.stop ? ` • توقفت عند ${rr.stop.name} (#${rr.stop.number})` : ''}${rr.days_open ? ` • بدأت ${date(rr.start_date)}` : ''}`}</div>
+      <div class="grow"><div class="bold">${!rr || rr.status === 'none' ? 'بدء مراجعة جديدة' : rr.status === 'completed' ? 'مهمة المراجعة مكتملة ✅' : rr.reviewed ? 'استكمال المراجعة' : 'ابدأ المراجعة'}</div>
+        <div class="muted small">${!rr || rr.status === 'none' ? 'لا توجد دورة مراجعة قيد التنفيذ' : rr.status === 'completed' ? `تمت مراجعة ${rr.reviewed} من ${rr.total} — اضغط لبدء مراجعة جديدة` : `تمت ${rr.reviewed} من ${rr.total} • متبقي ${rr.remaining}${rr.stop ? ` • توقفت عند ${rr.stop.name} (#${rr.stop.number})` : ''}${rr.days_open ? ` • بدأت ${date(rr.start_date)}` : ''}`}</div>
         <div class="progress" style="margin-top:8px"><i style="width:${rr ? rr.percent : 0}%"></i></div></div>
       ${icon('chevL')}</div></div>` : ''}
 
