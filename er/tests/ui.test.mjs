@@ -27,7 +27,7 @@ const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), 
 
 const errors = [];
 let failed = 0;
-const step = async (name, fn) => { try { await fn(); console.log('  ✓', name); } catch (e) { failed++; console.log('  ✗', name, '\n    ', e.message.split('\n')[0]); } };
+const step = async (name, fn) => { globalThis.__stage = null; try { await fn(); console.log('  ✓', name); } catch (e) { failed++; console.log('  ✗', name, '\n    ', e.message.split('\n')[0], globalThis.__stage != null ? `(line ${globalThis.__stage})` : ''); } };
 
 async function main() {
   for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + '/api/auth/status')).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
@@ -36,7 +36,7 @@ async function main() {
     const ctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'ar-SA', timezoneId: 'Asia/Riyadh' });
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(`[${name}] ${e.message}`));
-    page.on('console', (m) => { if (m.type() === 'error' && !/favicon|401|423/.test(m.text())) errors.push(`[${name}] console: ${m.text()}`); });
+    page.on('console', (m) => { if (m.type() === 'error' && !/favicon|401|409|423/.test(m.text())) errors.push(`[${name}] console: ${m.text()}`); });
     return page;
   };
   const e = await mk('eyad'), r = await mk('rawan');
@@ -252,7 +252,38 @@ async function main() {
     await e.waitForSelector('.sheet [data-img="image_id"] [data-pick]'); await e.keyboard.press('Escape');
   });
 
-  const routes = ['quran', 'cycle', 'birthday', 'birthday/admin', 's/wishes', 's/outings', 's/memories', 's/visited', 's/appointments', 's/daily_tasks', 's/cravings', 's/confessions', 's/upsets', 's/joys', 's/urgent', 's/requests', 's/commitments', 's/agreements', 's/needs', 's/reminders', 'anniv', 'since', '', 'calendar', 'tasks', 'plans', 'more', 'dates', 'mood', 'places', 'bucket', 'trips', 'honeymoon', 'shopping', 'expenses', 'notes', 'settings', 'notifications'];
+  globalThis.__stage = 0; await step('أغراضنا: الإضافة والتعديل وتغيير الحالة والحذف من الحسابين مع ظهورها في الرئيسية', async () => {
+    const addMine = async (p, name, pr, status) => { await p.click('.page-head [data-new]'); await p.waitForSelector('.sheet [data-k="name"]'); await fill(p, 'name', name); await p.click(`.sheet [data-seg="priority"][data-v="${pr}"]`); if (status) await p.click(`.sheet [data-seg="status"][data-v="${status}"]`); await save(p); };
+    globalThis.__stage = 2; await r.goto(BASE + '/#/items/R'); await r.waitForSelector('.it-tabs');
+    globalThis.__stage = 3; await addMine(r, 'بلسم للشعر', 'critical'); await addMine(r, 'مناديل', 'later', 'low'); await addMine(r, 'جوارب', 'needed');
+    globalThis.__stage = 4; await e.goto(BASE + '/#/items/E'); await addMine(e, 'معجون أسنان', 'needed'); await addMine(e, 'شاحن سيارة', 'critical');
+    // duplicates are refused with a clear message
+    globalThis.__stage = 6; await e.click('.page-head [data-new]'); await fill(e, 'name', 'معجون أسنان'); await e.click('.sheet [data-save]'); await e.waitForSelector('.toast.err:has-text("موجود في قائمتك")'); await e.keyboard.press('Escape');
+    // Eyad's home shows both people's counts (live from Rawan) + urgent
+    const openCount = (p, L) => p.evaluate((L) => fetch('/api/bootstrap').then((x) => x.json()).then((b) => { const u = [b.me, b.partner].find((x) => x.letter === L); return b.data.needs.filter((n) => n.created_by === u.id && !n.bought).length; }), L);
+    const rCount = await openCount(e, 'R'), eCount = await openCount(e, 'E');
+    if (rCount < 3 || eCount < 2) throw new Error(`counts ${rCount}/${eCount}`);
+    globalThis.__stage = 11; await e.goto(BASE + '/#/'); await e.waitForSelector('.it-card'); await e.waitForSelector(`.it-row[href="#/items/R"] .it-count:text-is("${rCount}")`, { timeout: 12000 });
+    globalThis.__stage = 12; await e.waitForSelector(`.it-row[href="#/items/E"] .it-count:text-is("${eCount}")`); await e.waitForSelector('.it-urgent');
+    globalThis.__stage = 13; await e.evaluate(() => document.querySelector('.it-card').scrollIntoView({ block: 'center' })); await shot(e, '60-items-home-eyad');
+    // Eyad opens Rawan's list straight from home, sees "running low", buys one for her
+    globalThis.__stage = 15; await e.click('.it-row[href="#/items/R"]'); await e.waitForSelector('.it-tab.on:has-text("روان")'); await e.waitForSelector('text=أوشكت على النفاد'); await e.waitForSelector('.it-item:has-text("مناديل") .badge.warn');
+    globalThis.__stage = 16; await shot(e, '61-items-rawan-list');
+    globalThis.__stage = 17; await e.click('.it-item:has-text("بلسم للشعر") [data-buy]'); await e.waitForSelector('.toast:has-text("أنك اشتريته")');
+    // Rawan sees it bought (by Eyad) + gets a notification; edits an item; deletes another
+    globalThis.__stage = 19; await r.goto(BASE + '/#/items/R'); await r.click('[data-togglebought]'); await r.waitForSelector('.it-item.done:has-text("بلسم للشعر"):has-text("اشتراه إياد")', { timeout: 12000 });
+    globalThis.__stage = 20; await r.goto(BASE + '/#/notifications'); await r.waitForSelector('text=بلسم للشعر', { timeout: 12000 });
+    globalThis.__stage = 21; await r.goto(BASE + '/#/items/R'); await r.click('.it-item:has-text("جوارب")'); await r.click('.sheet [data-low]'); await r.waitForSelector('.it-item:has-text("جوارب") .badge.warn');
+    globalThis.__stage = 22; await r.click('.it-item:has-text("مناديل")'); await r.click('.sheet [data-edit]'); await r.waitForSelector('.sheet [data-del]'); await r.click('.sheet [data-del]'); await r.click('.sheet [data-ok]'); await r.waitForTimeout(500);
+    if (await r.$('.it-item:has-text("مناديل")')) throw new Error('item was not deleted');
+    // Eyad sees Rawan's changes live; the home card updates (3 → 1 still needed)
+    globalThis.__stage = 25; await e.goto(BASE + '/#/'); await e.waitForSelector(`.it-row[href="#/items/R"] .it-count:text-is("${rCount - 2}")`, { timeout: 12000 });
+    globalThis.__stage = 26; await e.goto(BASE + '/#/items/urgent'); await e.waitForSelector('.it-item:has-text("شاحن سيارة")'); await shot(e, '62-items-urgent');
+    // after reload everything is still there
+    globalThis.__stage = 28; await r.reload(); await r.waitForSelector('.it-item:has-text("جوارب")');
+  });
+
+  const routes = ['items', 'items/R', 'quran', 'cycle', 'birthday', 'birthday/admin', 's/wishes', 's/outings', 's/memories', 's/visited', 's/appointments', 's/daily_tasks', 's/cravings', 's/confessions', 's/upsets', 's/joys', 's/urgent', 's/requests', 's/commitments', 's/agreements', 's/needs', 's/reminders', 'anniv', 'since', '', 'calendar', 'tasks', 'plans', 'more', 'dates', 'mood', 'places', 'bucket', 'trips', 'honeymoon', 'shopping', 'expenses', 'notes', 'settings', 'notifications'];
   await step('كل الصفحات تعمل (إياد)', async () => {
     const english = [];
     for (const [i, rt] of routes.entries()) {

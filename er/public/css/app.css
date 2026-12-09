@@ -576,3 +576,22 @@ img[data-failed] { cursor: pointer; object-fit: contain !important; background: 
 .spin { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--rose); animation: spin .8s linear infinite; vertical-align: -4px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .img-pick .ph.uploading { border-style: solid; }
+
+/* ======================= أغراضنا ======================= */
+.it-card { margin-bottom: 12px; }
+.it-card .card-head h3 { display: flex; align-items: center; gap: 6px; }
+.it-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.it-row:last-of-type { border-bottom: 0; }
+.it-who { font-weight: 600; font-size: 14px; }
+.it-count { min-width: 34px; height: 34px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; background: var(--rose-soft); color: var(--rose-ink); font-weight: 600; }
+.it-urgent { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: var(--rose-soft); color: var(--rose-ink); font-size: 13px; }
+.it-tabs { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 6px; }
+.it-tab { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line2); background: var(--card); font-size: 13px; font-weight: 500; min-width: 0; }
+.it-tab span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it-tab b { font-size: 13px; color: var(--muted); }
+.it-tab.on { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.it-tab.on b { color: var(--on-primary); opacity: .8; }
+.it-tab.urgent span { display: none; }
+@media (min-width: 420px) { .it-tab.urgent span { display: inline; } }
+.it-item .it-thumb { width: 40px; height: 40px; border-radius: 10px; }
+.it-item + .it-item { margin-top: 6px; }

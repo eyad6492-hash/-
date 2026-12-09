@@ -198,7 +198,7 @@ export const COLLECTIONS = {
   needs: {
     label: 'غرض', group: 'needs',
     required: ['name'],
-    fields: { name: 'str', description: 'text', qty: 'str', priority: ['critical', 'needed', 'later'], image_id: 'file', notes: 'text', bought: 'bool', bought_by: 'str', bought_at: 'str', price: 'num', buy_date: 'date', shopping_id: 'str' },
+    fields: { name: 'str', description: 'text', qty: 'str', priority: ['critical', 'needed', 'later'], image_id: 'file', notes: 'text', bought: 'bool', bought_by: 'str', bought_at: 'str', price: 'num', buy_date: 'date', shopping_id: 'str', stock: ['', 'need', 'low'] },
   },
   reminders: {
     label: 'تذكير', group: 'reminders',

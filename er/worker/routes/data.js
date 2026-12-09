@@ -134,6 +134,8 @@ async function afterWrite(ctx, col, before, after) {
     if (h) await notify(ctx, partner, { kind: col, group: COLLECTIONS[col].group, actor: ctx.user.id, ...h });
   } else if (!created && col === 'quran' && before.status === 'scheduled' && ['done', 'partial'].includes(after.status)) {
     await notify(ctx, partner, { kind: 'quran_done', group: 'quran', title: `${me} ${after.status === 'done' ? 'أتمّت' : 'سمّعت جزءًا من'} التسميع 🤍`, body: 'ما شاء الله — اطّلع على السجل', link: '#/quran', actor: ctx.user.id });
+  } else if (!created && col === 'needs' && !before.bought && after.bought && after.created_by === partner.id) {
+    await notify(ctx, partner, { kind: 'need_bought', group: 'needs', title: `${me} ${v('اشترى')} لك «${after.name}» 🛍`, body: after.price ? `السعر ${after.price}` : '', link: '#/items', actor: ctx.user.id });
   } else if (!created && col === 'upsets' && before.status !== 'needs_talk' && after.status === 'needs_talk') {
     await notify(ctx, partner, { kind: 'upsets', group: 'upsets', title: 'موقف يحتاج إلى نقاش هادئ', body: after.title, link: '#/s/upsets', actor: ctx.user.id });
   } else if (col === 'moods' && created) {
@@ -225,6 +227,11 @@ export const dataRoutes = {
     const row = cleanInput(col, body, ids, false, ctx.user);
     if (def.parent) { const p = await ctx.env.DB.prepare(`SELECT id FROM ${def.parent.col} WHERE id = ?`).bind(row[def.parent.key]).first(); if (!p) throw bad('العنصر الأصلي غير موجود'); }
     // "one per key" collections (mood per person per day, budget per month) → upsert
+    if (col === 'needs' && !row.bought) {
+      // أغراضنا: the same item can't be listed twice for the same person while it is still needed
+      const dup = await ctx.env.DB.prepare("SELECT id FROM needs WHERE created_by = ? AND (bought IS NULL OR bought = 0) AND lower(trim(name)) = lower(trim(?)) LIMIT 1").bind(ctx.user.id, row.name).first();
+      if (dup) throw new HttpError(409, `«${row.name}» موجود في قائمتك بالفعل`, 'duplicate');
+    }
     if (def.unique) {
       const keys = def.unique.map((k) => (k === 'created_by' ? ctx.user.id : row[k]));
       const ex = await ctx.env.DB.prepare(`SELECT id FROM ${col} WHERE ${def.unique.map((k) => `${k} = ?`).join(' AND ')}`).bind(...keys).first();

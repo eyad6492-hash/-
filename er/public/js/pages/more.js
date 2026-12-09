@@ -28,6 +28,7 @@ export default {
       ['أمنياتنا', [
         ['s/wishes', 'star', 'أمنياتنا', n('wishes', (r) => r.picked_by === me.id && r.status !== 'done')],
         ['s/requests', 'send', 'طلباتنا', n('requests', (r) => r.to_user === me.id && r.status === 'pending')],
+        ['items', 'bag', 'أغراضنا', n('needs', (r) => !r.bought && r.priority === 'critical')],
         ['s/needs', 'bag', 'أغراض ناقصتني', n('needs', (r) => !r.bought)],
       ]],
       ['ذكرياتنا', [

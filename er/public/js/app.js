@@ -13,11 +13,11 @@ const ROUTES = [
   ['plans', 'plans'], ['plans/:month', 'plans'], ['more', 'more'], ['dates', 'dates'], ['mood', 'mood'],
   ['places', 'places'], ['bucket', 'bucket'], ['trips', 'trips'], ['trips/:id', 'trip'], ['honeymoon', 'honeymoon'],
   ['shopping', 'shopping'], ['expenses', 'expenses'], ['notes', 'notes'], ['cycle', 'cycle'], ['settings', 'settings'],
-  ['notifications', 'notifications'], ['since', 'since'], ['s/:key', 's'], ['outing/:id', 'outing'], ['anniv', 'anniv'], ['birthday', 'birthday'], ['quran', 'quran'], ['birthday/:sub', 'birthday'],
+  ['notifications', 'notifications'], ['since', 'since'], ['s/:key', 's'], ['outing/:id', 'outing'], ['anniv', 'anniv'], ['birthday', 'birthday'], ['quran', 'quran'], ['items', 'items'], ['items/:who', 'items'], ['birthday/:sub', 'birthday'],
 ];
 const AUTH_ROUTES = ['login', 'setup', 'join/:token', 'reset/:token', 'recover'];
 const NAV = [['', 'home', 'الرئيسية', 'الرئيسية'], ['calendar', 'calendar', 'التقويم', 'التقويم'], ['tasks', 'tasks', 'المهام', 'المهام'], ['plans', 'plans', 'الخطط', 'الخطط'], ['more', 'more', 'المزيد', 'المزيد']];
-const MORE_SECTIONS = new Set(['quran', 'birthday', 's', 'outing', 'anniv', 'since', 'dates', 'mood', 'places', 'bucket', 'trips', 'trip', 'honeymoon', 'shopping', 'expenses', 'notes', 'cycle', 'settings', 'notifications', 'more']);
+const MORE_SECTIONS = new Set(['items', 'quran', 'birthday', 's', 'outing', 'anniv', 'since', 'dates', 'mood', 'places', 'bucket', 'trips', 'trip', 'honeymoon', 'shopping', 'expenses', 'notes', 'cycle', 'settings', 'notifications', 'more']);
 
 function match(hash, routes) {
   const path = hash.replace(/^#\/?/, '').split('?')[0].replace(/\/$/, '');
@@ -48,14 +48,19 @@ function shell() {
 function setNav(name) {
   const key = MORE_SECTIONS.has(name) ? 'more' : name === 'task' ? 'tasks' : name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === key));
-  document.getElementById('fab')?.classList.toggle('hidden', ['settings', 'cycle', 'notifications', 'shopping', 'more', 'since', 's', 'outing', 'anniv', 'birthday', 'quran'].includes(name));
+  document.getElementById('fab')?.classList.toggle('hidden', ['settings', 'cycle', 'notifications', 'shopping', 'more', 'since', 's', 'outing', 'anniv', 'birthday', 'quran', 'items'].includes(name));
 }
 
 async function render(full = true) {
   if (!current || !pageEl) return;
-  const mod = await loadPage(current.name);
-  try { await mod.render(pageEl, current.params, { full }); }
-  catch (e) { console.error(e); pageEl.innerHTML = `<div class="page"><div class="empty"><span class="en">عذرًا</span>${esc(e.message || 'حدث خطأ')}</div></div>`; }
+  // each route renders into its own container: a slow render of a page we already left (e.g. one still
+  // waiting for the network) then writes into a detached element instead of over the new page
+  const view = current, host = view.host;
+  if (!host) return;
+  const mod = await loadPage(view.name);
+  if (current !== view) return;
+  try { await mod.render(host, view.params, { full }); }
+  catch (e) { console.error(e); if (current === view) host.innerHTML = `<div class="page"><div class="empty"><span class="en">عذرًا</span>${esc(e.message || 'حدث خطأ')}</div></div>`; }
 }
 
 async function route() {
@@ -70,7 +75,9 @@ async function route() {
   if (!store.me) { location.hash = '#/login'; return; }
   if (!pageEl) shell();
   closeAllSheets();
-  current = match(hash, ROUTES) || { name: 'home', params: {} };
+  current = { ...(match(hash, ROUTES) || { name: 'home', params: {} }) };
+  current.host = document.createElement('div');
+  pageEl.replaceChildren(current.host);
   setNav(current.name);
   pageEl.classList.add('anim'); clearTimeout(route._t); route._t = setTimeout(() => pageEl?.classList.remove('anim'), 400);
   await render(true);

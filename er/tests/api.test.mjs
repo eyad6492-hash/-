@@ -267,6 +267,23 @@ async function main() {
     assert.ok(!ok(await eyad('GET', '/api/notifications'), 'n').items.some((x) => x.title === 'تذكير بموعد التسميع 🤍'), 'reminder is for Rawan only');
   });
 
+  console.log('\nأغراضنا');
+  await test('أغراضنا: إضافة من الحسابين، أوشك على النفاد، منع التكرار، الشراء من الطرف الآخر، الحذف', async () => {
+    const cur = ok(await eyad('GET', '/api/bootstrap'), 'b').cursor;
+    const a = ok(await rawan('POST', '/api/c/needs', { name: 'كريم مرطب', priority: 'critical', stock: 'need', description: 'النوع المعتاد' }), 'r1').item;
+    const b = ok(await eyad('POST', '/api/c/needs', { name: 'قهوة', priority: 'later', stock: 'low' }), 'e1').item;
+    assert.equal(a.created_by, R.id); assert.equal(b.created_by, E.id); assert.equal(b.stock, 'low');
+    assert.equal((await rawan('POST', '/api/c/needs', { name: '  كريم مرطب ' })).status, 409, 'no duplicate for the same person');
+    ok(await eyad('POST', '/api/c/needs', { name: 'كريم مرطب' }), 'same name is fine for the other person');
+    const sy = ok(await eyad('GET', `/api/sync?since=${cur}`), 'sync'); assert.ok(sy.upserts.needs.some((x) => x.id === a.id), 'Eyad sees Rawan item live');
+    const lowed = ok(await rawan('PATCH', `/api/c/needs/${a.id}`, { stock: 'low', notes: 'باقي القليل' }), 'low').item; assert.equal(lowed.stock, 'low');
+    const bought = ok(await eyad('PATCH', `/api/c/needs/${a.id}`, { bought: 1, price: 45 }), 'buy').item;
+    assert.equal(bought.bought, 1); assert.equal(bought.bought_by, E.id); assert.ok(bought.bought_at);
+    assert.ok(ok(await rawan('GET', '/api/notifications'), 'n').items.some((x) => x.kind === 'need_bought' && x.title.includes('كريم مرطب')));
+    ok(await rawan('POST', '/api/c/needs', { name: 'كريم مرطب' }), 'can be needed again after it was bought');
+    ok(await eyad('DELETE', `/api/c/needs/${b.id}`), 'del'); assert.ok(!ok(await rawan('GET', '/api/bootstrap'), 'b').data.needs.some((x) => x.id === b.id));
+  });
+
   console.log('\nأعياد ميلادنا');
   await test('تواريخ الميلاد الافتراضية والرسائل', async () => {
     const d = ok(await eyad('GET', '/api/bday'), 'b');

@@ -11,6 +11,7 @@ import { openMoodForm } from './mood.js';
 import { sinceCard } from './since.js';
 import { homeExtra } from './home-extra.js';
 import { birthdayCard, bindCard } from './birthday.js';
+import { itemsCard } from './items.js';
 
 let cycleCache = null, cycleStale = true;
 
@@ -107,6 +108,7 @@ export default {
         <div class="date">${fmtGreg(t, { weekday: true })} · ${fmtHijri(t)}</div></div>
       ${sinceCard()}
       ${birthdayCard()}
+      ${itemsCard()}
       ${homeExtra()}
       ${hero}
       ${ups.length ? `<div class="section-title"><h2>القادم</h2><span class="en">الأيام القادمة</span></div><div class="card upc">${ups.join('')}</div>` : ''}
