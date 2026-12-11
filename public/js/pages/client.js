@@ -63,8 +63,27 @@ export default async function clientPage(main, { id }, q, stale) {
   const kv = (k, v, ic, color, cls = '') => html`<div class="kv ${cls}"><span class="kv-ic ${color}">${icon(ic, 'sm')}</span><div class="grow"><div class="k">${k}</div><div class="v">${v}</div></div></div>`;
   const qaBtn = (act, ic, color, label, perm) => (!perm || can(perm) ? html`<button data-act="${act}"><span class="q-ic ${color}">${icon(ic)}</span>${label}</button>` : '');
 
+  // Live freeze status: since when, frozen days, optional expected date, and «فك التجميد الآن» at any time.
+  function frozenCard() {
+    const fz = s?.freeze;
+    if (c.status !== 'frozen' || !fz) return '';
+    return html`<div class="card" style="margin-bottom:12px;padding:14px;border-inline-start:4px solid #60a5fa">
+      <div class="row between"><b style="font-size:16px">${icon('snow', 'sm')} الاشتراك مجمد</b><span class="badge b-blue" style="font-size:13px">مجمد</span></div>
+      <div class="kvlist" style="margin-top:8px">
+        <div><span>منذ</span><span>${date(fz.since)} <span class="muted">(${fz.days} يوم)</span></span></div>
+        <div><span>التاريخ المتوقع لفك التجميد</span><span>${fz.expected_end_date ? html`${date(fz.expected_end_date)} <span class="badge ${fz.auto_unfreeze ? 'b-cyan' : 'b-gray'}">${fz.auto_unfreeze ? 'فك تلقائي' : 'فك يدوي'}</span>` : 'بدون مدة — حتى تفكه يدويًا'}</span></div>
+        ${s.open ? '' : html`<div><span>الأيام المتبقية</span><span>${Math.max(s.days_left, 0)} يوم — العد متوقف</span></div>
+        ${fz.projected_end && fz.projected_end !== s.end_date ? html`<div><span>النهاية إذا فككته اليوم</span><span><b>${date(fz.projected_end)}</b></span></div>` : ''}`}
+        ${fz.reason ? html`<div><span>السبب</span><span>${fz.reason}</span></div>` : ''}</div>
+      ${fz.expected_passed && !fz.auto_unfreeze ? html`<p class="small" style="margin:10px 0 0;color:#fbbf24">وصل التاريخ المتوقع — التجميد مستمر حتى تضغط «فك التجميد الآن».</p>` : ''}
+      ${can('subscriptions.unfreeze') ? html`<button class="btn primary lg block" style="margin-top:12px" data-act="unfreeze-now">${icon('play')} فك التجميد الآن</button>
+        <div class="grid-2" style="margin-top:8px">${can('subscriptions.freeze') ? html`<button class="btn ghost sm" data-act="freeze-edit">${icon('calendar', 'sm')} التاريخ المتوقع</button>` : ''}<button class="btn ghost sm" data-act="unfreeze">${icon('clock', 'sm')} فك بتاريخ سابق</button></div>` : ''}
+    </div>`;
+  }
+
   const panels = {
     summary: () => html`
+      ${frozenCard()}
       ${s && can('payments.view') && d.dues?.length ? monthCard() : ''}
       ${c.tenure || c.start_date ? html`<div class="card" style="margin-bottom:12px;padding:14px;background:linear-gradient(135deg,rgba(34,211,238,.12),rgba(124,92,255,.12))">
         <div class="row"><span class="kv-ic qc-cyan" style="width:42px;height:42px;border-radius:12px;display:grid;place-items:center">${icon('clock')}</span>
@@ -82,7 +101,7 @@ export default async function clientPage(main, { id }, q, stale) {
         ${can('payments.create') ? html`<button class="btn sm success block" style="margin-top:10px" data-act="payment">${icon('coins', 'sm')} تسجيل إيراد / نسبة</button>` : ''}</div>` : ''}
       <div class="grid-2">
         ${kv('تاريخ الاشتراك', s ? date(s.start_date) : '—', 'calendar', 'qc-purple')}
-        ${kv('تاريخ الانتهاء', s ? (s.open ? html`بدون انتهاء<div class="xs muted">اشتراك مفتوح / مستمر</div>` : html`${date(s.end_date)}<div class="xs muted">${s.days_left >= 0 ? `متبقي ${s.days_left} يوم` : `منتهي منذ ${-s.days_left} يوم`}</div>`) : '—', 'calendar', 'qc-pink')}
+        ${kv('تاريخ الانتهاء', s ? (s.open ? html`بدون انتهاء<div class="xs muted">اشتراك مفتوح / مستمر</div>` : html`${date(s.end_date)}<div class="xs muted">${s.freeze ? `⏸ العد متوقف — متبقي ${Math.max(s.days_left, 0)} يوم` : s.days_left >= 0 ? `متبقي ${s.days_left} يوم` : `منتهي منذ ${-s.days_left} يوم`}</div>`) : '—', 'calendar', 'qc-pink')}
         ${can('payments.view') ? kv(s?.billing?.monthly ? 'قيمة الاشتراك الشهرية' : 'قيمة الاشتراك', s ? money(s.billing?.monthly || s.amount) : '—', 'receipt', 'qc-blue') : ''}
         ${s ? kv('حالة الاشتراك', html`<span class="badge ${SUB_BADGE[s.state] || 'b-gray'}" style="font-size:14px">${SUB_STATUS[s.state] || s.state}</span>`, 'subs', 'qc-cyan') : ''}
         ${can('payments.view') ? kv('المدفوع', s ? money(s.paid) : '—', 'coins', 'qc-green') : ''}
@@ -96,7 +115,7 @@ export default async function clientPage(main, { id }, q, stale) {
       </div>
       <div class="section card"><div class="section-head"><h3>إجراءات سريعة</h3></div><div class="qa">
         ${qaBtn('payment', 'coins', 'qc-gold', 'تسجيل دفعة', 'payments.create')}
-        ${c.status === 'frozen' ? qaBtn('unfreeze', 'play', 'qc-green', 'فك التجميد', 'subscriptions.unfreeze') : qaBtn('freeze', 'pause', 'qc-orange', 'تجميد الاشتراك', 'subscriptions.freeze')}
+        ${c.status === 'frozen' ? qaBtn('unfreeze-now', 'play', 'qc-green', 'فك التجميد الآن', 'subscriptions.unfreeze') : qaBtn('freeze', 'pause', 'qc-orange', 'تجميد الاشتراك', 'subscriptions.freeze')}
         ${qaBtn('quote', 'file', 'qc-blue', 'عرض سعر', 'quotes.create')}
         ${qaBtn('report', 'bars', 'qc-cyan', 'مراجعة / تقرير', 'reports.create')}
         ${qaBtn('campaign', 'megaphone', 'qc-purple', 'إضافة حملة', 'campaigns.edit')}
@@ -148,11 +167,12 @@ export default async function clientPage(main, { id }, q, stale) {
       <div class="list" style="margin-top:10px">${d.tasks.length ? d.tasks.map((t) => html`<div class="item" data-task="${t.id}"><button class="chk ${t.status === 'done' ? 'on' : ''}" data-done="${t.id}">${icon('check', 'sm')}</button><div class="it-body"><div class="it-title" style="${t.status === 'done' ? 'text-decoration:line-through;opacity:.6' : ''}">${t.title}</div><div class="it-sub">${t.due_date ? date(t.due_date) : 'بدون تاريخ'} • ${TASK_STATUS[t.status]}</div></div><span class="badge ${PRIO_BADGE[t.priority]}">${TASK_PRIORITY[t.priority]}</span></div>`) : empty('لا توجد مهام', 'checkSquare')}</div>`,
 
     subscription: () => html`
+      ${frozenCard()}
       ${s ? html`<div class="card"><div class="row between"><h3 style="margin:0">الاشتراك الحالي</h3><span class="badge ${SUB_BADGE[s.state]}">${SUB_STATUS[s.state]}</span></div>
         <div class="kvlist" style="margin-top:8px">
           <div><span>نوع الاشتراك</span><span>${SUB_TYPES[s.sub_type] || SUB_TYPES.fixed}</span></div>
           <div><span>الفترة</span><span>${date(s.start_date)} ← ${s.open ? 'مستمر بلا انتهاء' : date(s.end_date)}</span></div>
-          ${s.open ? '' : html`<div><span>الأيام المتبقية</span><span>${s.days_left >= 0 ? `${s.days_left} يوم` : `منتهي منذ ${-s.days_left} يوم`}</span></div><div><span>المدة</span><span>${n(s.duration_months)} شهر</span></div>`}
+          ${s.open ? '' : html`<div><span>الأيام المتبقية</span><span>${s.freeze ? `${Math.max(s.days_left, 0)} يوم (العد متوقف أثناء التجميد)` : s.days_left >= 0 ? `${s.days_left} يوم` : `منتهي منذ ${-s.days_left} يوم`}</span></div><div><span>المدة</span><span>${n(s.duration_months)} شهر</span></div>`}
           ${s.billing?.monthly ? html`<div><span>القيمة الشهرية</span><span>${money(s.billing.monthly)}</span></div><div><span>يوم الدفع الشهري</span><span>${s.billing.pay_day} من كل شهر</span></div><div><span>طريقة الدفع</span><span>${BILLING_MODES[s.billing_mode] || BILLING_MODES.advance}</span></div>` : ''}
           ${s.next_due ? html`<div><span>موعد الدفعة القادمة</span><span>${date(s.next_due)} <span class="badge ${PAY_BADGE[s.pay_status]}">${PAY_STATUS[s.pay_status]}</span></span></div>` : ''}
           ${can('payments.view') ? html`<div><span>القيمة</span><span>${money(s.amount)}</span></div><div><span>المدفوع / المتبقي</span><span>${money(s.paid)} / ${money(s.remaining)}</span></div>` : ''}
@@ -162,11 +182,12 @@ export default async function clientPage(main, { id }, q, stale) {
         </div>
         <div class="grid-2" style="margin-top:12px">
           ${can('subscriptions.edit') ? html`<button class="btn success" data-act="renew">${icon('refresh')} تجديد</button><button class="btn ghost" data-act="edit-sub">${icon('edit')} تعديل</button>` : ''}
-          ${c.status === 'frozen' ? (can('subscriptions.unfreeze') ? html`<button class="btn primary" data-act="unfreeze">${icon('play')} فك التجميد</button>` : '') : can('subscriptions.freeze') ? html`<button class="btn ghost" data-act="freeze">${icon('pause')} تجميد</button>` : ''}
+          ${c.status === 'frozen' ? (can('subscriptions.unfreeze') ? html`<button class="btn primary" data-act="unfreeze-now">${icon('play')} فك التجميد الآن</button>` : '') : can('subscriptions.freeze') ? html`<button class="btn ghost" data-act="freeze">${icon('pause')} تجميد</button>` : ''}
         </div></div>` : html`<div class="card">${empty('لا يوجد اشتراك', 'subs', can('subscriptions.edit') ? html`<button class="btn primary" data-act="new-sub">${icon('plus')} إضافة اشتراك</button>` : '')}</div>`}
       <div class="card"><div class="section-head"><h3>${icon('snow', 'sm')} سجل التجميد</h3><span class="muted small">${d.freezes.length}</span></div>
         <div class="stack">${d.freezes.length ? d.freezes.map((f) => html`<div class="card flat" style="padding:10px"><div class="row between"><b>${date(f.start_date)} ← ${f.end_date ? date(f.end_date) : html`<span class="badge b-blue">مجمد حاليًا</span>`}</b>${f.actual_days !== null ? html`<span class="badge b-cyan">${f.actual_days} يوم</span>` : ''}</div>
-          <div class="small muted">${f.reason || 'بدون سبب'}${f.expected_days ? ` • متوقع ${f.expected_days} يوم` : ''}</div>
+          <div class="small muted">${f.reason || 'بدون سبب'}${f.expected_end_date ? ` • التاريخ المتوقع ${date(f.expected_end_date)}${f.auto_unfreeze ? ' (تلقائي)' : ''}` : f.expected_days ? ` • متوقع ${f.expected_days} يوم` : ' • بدون مدة محددة'}</div>
+          <div class="xs muted">جُمِّد: ${dateTime(f.created_at)}${f.frozen_by ? ` — ${f.frozen_by}` : ''}${f.unfrozen_at ? html`<br>فُك: ${dateTime(f.unfrozen_at)} — ${f.unfreeze_mode === 'auto' ? 'تلقائيًا' : f.unfrozen_by || 'يدويًا'}${f.expected_end_date && f.end_date < f.expected_end_date ? ' (قبل التاريخ المتوقع)' : ''}` : ''}</div>
           ${f.end_after && f.end_after !== '9999-12-31' ? html`<div class="xs">نهاية الاشتراك: ${date(f.end_before)} ← <b>${date(f.end_after)}</b></div>` : f.end_after ? html`<div class="xs">اشتراك مفتوح — تمت إزاحة مواعيد الدفع ${f.actual_days} يوم</div>` : ''}${f.notes ? html`<div class="xs muted">${f.notes}</div>` : ''}</div>`) : html`<p class="muted small" style="margin:0">لم يتم تجميد الاشتراك من قبل.</p>`}</div></div>
       <div class="card"><div class="section-head"><h3>الاشتراكات السابقة</h3></div><div class="stack">${d.subscriptions.filter((x) => !x.is_current).map((x) => html`<div class="row small" style="padding:6px 0;border-bottom:1px solid var(--border)"><span class="grow">${date(x.start_date)} ← ${x.open ? 'مفتوح' : date(x.end_date)}</span>${can('payments.view') ? html`<span>${money(x.amount)}</span>` : ''}<span class="badge ${PAY_BADGE[x.pay_status]}">${PAY_STATUS[x.pay_status]}</span></div>`)}${d.subscriptions.filter((x) => !x.is_current).length ? '' : html`<p class="muted small" style="margin:0">لا يوجد</p>`}</div></div>`,
 
@@ -262,7 +283,9 @@ export default async function clientPage(main, { id }, q, stale) {
     quickpay: async () => { const row = (d.dues || []).find((x) => ['late', 'due', 'partial'].includes(x.status)); if (row) after(await F.quickPay({ ...row, client_id: c.id, name: c.name })); },
     'next-due': async () => after(await F.nextDueForm(c, s)),
     freeze: async () => after(await F.freezeForm(c)),
-    unfreeze: async () => after(await F.unfreezeForm(c)),
+    unfreeze: async () => after(await F.unfreezeForm(c, s?.freeze)),
+    'unfreeze-now': async () => after(await F.unfreezeNow(c, s?.freeze)),
+    'freeze-edit': async () => after(await F.freezeEditForm(c, s.freeze)),
     renew: async () => after(await F.subscriptionForm({ client: c, sub: s, renew: true })),
     'new-sub': async () => after(await F.subscriptionForm({ client: c })),
     'edit-sub': async () => after(await F.subscriptionForm({ client: c, sub: s })),

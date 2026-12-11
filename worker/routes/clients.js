@@ -2,6 +2,7 @@ import { HttpError, bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, ne
 import { log, need, can } from '../lib/context.js';
 import { loadClientsDerived, deriveSub } from '../lib/derive.js';
 import { listClientFiles } from './files.js';
+import { openFreeze, effectiveStart, unfreezeCore, runAutoUnfreeze, freezeInfo } from '../lib/freeze.js';
 import { addDays, addMonths, diffDays, OPEN_END } from '../lib/shim.js';
 import { PAY_METHODS, PAY_TYPES, SUB_TYPES, computeDues, paymentCoverage, dueAt, defaultFirstDue } from '../../public/js/shared.js';
 
@@ -123,6 +124,7 @@ export const clientRoutes = {
     need(ctx, 'clients.view');
     const scope = ctx.url.searchParams.get('scope') || 'current';
     const where = scope === 'archived' ? "WHERE status = 'former'" : scope === 'all' ? '' : "WHERE status != 'former'";
+    await runAutoUnfreeze(ctx);
     let items = await loadClientsDerived(ctx, where);
     if (!can(ctx, 'payments.view')) items = items.map(stripMoney);
     // daily quick check state (today) for the list
@@ -160,6 +162,7 @@ export const clientRoutes = {
   'GET /api/clients/:id': async (ctx) => {
     need(ctx, 'clients.view');
     const id = ctx.params.id;
+    await runAutoUnfreeze(ctx);
     const [c] = await loadClientsDerived(ctx, 'WHERE id = ?', [id]);
     if (!c) throw notFound('العميل غير موجود');
     const db = ctx.env.DB;
@@ -175,8 +178,8 @@ export const clientRoutes = {
     if (can(ctx, 'payments.view')) {
       out.payments = await q('SELECT * FROM payments WHERE client_id = ? ORDER BY date DESC, created_at DESC');
       const cur = subs.find((x) => x.is_current);
-      const fr = await ctx.env.DB.prepare('SELECT start_date FROM freezes WHERE client_id = ? AND end_date IS NULL ORDER BY start_date DESC').bind(id).first();
-      out.dues = cur && c.billing_model !== 'commission' ? computeDues(cur, out.payments, ctx.today, { frozenFrom: cur.status === 'frozen' ? fr?.start_date || ctx.today : null }) : [];
+      const fr = await openFreeze(ctx, id);
+      out.dues = cur && c.billing_model !== 'commission' ? computeDues(cur, out.payments, ctx.today, { frozenFrom: cur.status === 'frozen' ? (fr ? effectiveStart(fr, ctx.settings.timezone) : ctx.today) : null }) : [];
     }
     if (can(ctx, 'campaigns.view')) out.campaigns = await q('SELECT * FROM campaigns WHERE client_id = ? ORDER BY updated_at DESC');
     out.quick_checks = await q('SELECT date, user_name, checked_at FROM quick_checks WHERE client_id = ? ORDER BY date DESC LIMIT 60');
@@ -344,53 +347,55 @@ export const clientRoutes = {
     const c = await getClient(ctx, ctx.params.id);
     const s = await currentSub(ctx, c.id);
     if (!s) throw bad('لا يوجد اشتراك حالي لهذا العميل');
-    if (s.status === 'frozen') throw bad('الاشتراك مجمد بالفعل');
+    if (s.status === 'frozen' || await openFreeze(ctx, c.id)) throw bad('الاشتراك مجمد بالفعل');
     const b = await readJson(ctx.req);
     const id = newId('f_');
     const start = dateOrNull(b.start_date) || ctx.today;
+    if (start > ctx.today) throw bad('تاريخ بداية التجميد لا يمكن أن يكون في المستقبل — التجميد يبدأ عند تسجيله');
+    // optional expected unfreeze date (or the old "expected days"); never required
+    let expected = dateOrNull(b.expected_end_date);
+    if (!expected && intOrNull(b.expected_days) > 0) expected = addDays(start, intOrNull(b.expected_days));
+    if (expected && expected <= start) throw bad('التاريخ المتوقع لفك التجميد يجب أن يكون بعد بداية التجميد');
+    const auto = !!expected && !!b.auto_unfreeze;
     const pause = b.pause_work === undefined ? !!ctx.settings.freeze_pause_work : !!b.pause_work;
     const db = ctx.env.DB;
     await db.batch([
-      db.prepare('INSERT INTO freezes (id, subscription_id, client_id, start_date, reason, expected_days, notes, pause_work, end_before, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-        .bind(id, s.id, c.id, start, str(b.reason, 500), intOrNull(b.expected_days), str(b.notes, 2000), pause ? 1 : 0, s.end_date, nowISO()),
+      db.prepare('INSERT INTO freezes (id, subscription_id, client_id, start_date, reason, expected_days, expected_end_date, auto_unfreeze, notes, pause_work, end_before, frozen_by, recorded_date, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(id, s.id, c.id, start, str(b.reason, 500), expected ? diffDays(start, expected) : null, expected, auto ? 1 : 0, str(b.notes, 2000), pause ? 1 : 0, s.end_date, ctx.user?.display_name || null, ctx.today, nowISO()),
       db.prepare("UPDATE subscriptions SET status = 'frozen', updated_at = ? WHERE id = ?").bind(nowISO(), s.id),
       db.prepare("UPDATE clients SET status = 'frozen', updated_at = ? WHERE id = ?").bind(nowISO(), c.id),
     ]);
-    await log(ctx, 'تجميد اشتراك', { entity: 'freeze', entity_id: id, client_id: c.id, details: `من ${start}${b.reason ? ' — ' + str(b.reason, 200) : ''}` });
-    return json({ id });
+    await log(ctx, 'تجميد اشتراك', { entity: 'freeze', entity_id: id, client_id: c.id,
+      details: `من ${start}${expected ? ` — متوقع حتى ${expected}${auto ? ' (فك تلقائي)' : ' (فك يدوي)'}` : ' — بدون مدة محددة'}${b.reason ? ' — ' + str(b.reason, 200) : ''}` });
+    return json({ id, start_date: start, expected_end_date: expected, auto_unfreeze: auto });
   },
+  // Change / clear the expected date and the auto-unfreeze option of the open freeze.
+  'PUT /api/clients/:id/freeze': async (ctx) => {
+    need(ctx, 'subscriptions.freeze');
+    const c = await getClient(ctx, ctx.params.id);
+    const fr = await openFreeze(ctx, c.id);
+    if (!fr) throw bad('لا يوجد تجميد مفتوح لهذا العميل');
+    const b = await readJson(ctx.req);
+    const since = effectiveStart(fr, ctx.settings.timezone);
+    const expected = dateOrNull(b.expected_end_date);
+    if (expected && expected <= since) throw bad('التاريخ المتوقع لفك التجميد يجب أن يكون بعد بداية التجميد');
+    const auto = !!expected && !!b.auto_unfreeze;
+    await ctx.env.DB.prepare('UPDATE freezes SET expected_end_date = ?, expected_days = ?, auto_unfreeze = ? WHERE id = ? AND end_date IS NULL')
+      .bind(expected, expected ? diffDays(since, expected) : null, auto ? 1 : 0, fr.id).run();
+    await log(ctx, 'تعديل التجميد', { entity: 'freeze', entity_id: fr.id, client_id: c.id, details: expected ? `التاريخ المتوقع ${expected}${auto ? ' (فك تلقائي)' : ' (فك يدوي)'}` : 'بدون تاريخ متوقع' });
+    if (auto && expected <= ctx.today) await runAutoUnfreeze(ctx);
+    return json({ ok: true });
+  },
+  // «فك التجميد الآن» (no body) or with a past date. Allowed at any time — the expected date never blocks it.
   'POST /api/clients/:id/unfreeze': async (ctx) => {
     need(ctx, 'subscriptions.unfreeze');
     const c = await getClient(ctx, ctx.params.id);
     const s = await currentSub(ctx, c.id);
-    const fr = await ctx.env.DB.prepare('SELECT * FROM freezes WHERE client_id = ? AND end_date IS NULL ORDER BY start_date DESC').bind(c.id).first();
+    const fr = await openFreeze(ctx, c.id);
     if (!s || !fr) throw bad('لا يوجد تجميد مفتوح لهذا العميل');
     const b = await readJson(ctx.req).catch(() => ({}));
-    const end = dateOrNull(b?.end_date) || ctx.today;
-    if (end < fr.start_date) throw bad('تاريخ فك التجميد قبل تاريخ التجميد');
-    const days = diffDays(fr.start_date, end);
-    const extend = b?.extend === undefined ? !!ctx.settings.freeze_extend : !!b.extend;
-    const open = s.sub_type === 'open';
-    const newEnd = extend && !open ? addDays(s.end_date, days) : s.end_date;
-    // monthly schedules shift by the frozen days too, so the client is not billed for frozen time
-    const shiftDue = extend && (open || s.monthly_amount > 0) && days > 0;
-    if (extend && s.next_due_override && days > 0) await ctx.env.DB.prepare('UPDATE subscriptions SET next_due_override = ? WHERE id = ?').bind(addDays(s.next_due_override, days), s.id).run();
-    if (shiftDue && !s.next_due_override) {
-      const { defaultFirstDue, computeBilling } = await import('../../public/js/shared.js');
-      const paidRow = await ctx.env.DB.prepare("SELECT COALESCE(SUM(amount),0) t FROM payments WHERE subscription_id = ? AND type = 'subscription' AND voided_at IS NULL").bind(s.id).first();
-      const bill = computeBilling(s, paidRow.t, ctx.today);
-      const first = s.first_due_date || defaultFirstDue(s);
-      const shiftedNext = addDays(bill.next_due || first, days);
-      await ctx.env.DB.prepare('UPDATE subscriptions SET first_due_date = ?, pay_day = ? WHERE id = ?').bind(addDays(first, days), Number(shiftedNext.slice(8)), s.id).run();
-    }
-    const db = ctx.env.DB;
-    await db.batch([
-      db.prepare('UPDATE freezes SET end_date = ?, actual_days = ?, end_after = ? WHERE id = ?').bind(end, days, newEnd, fr.id),
-      db.prepare("UPDATE subscriptions SET status = 'active', end_date = ?, updated_at = ? WHERE id = ?").bind(newEnd, nowISO(), s.id),
-      db.prepare("UPDATE clients SET status = 'active', updated_at = ? WHERE id = ?").bind(nowISO(), c.id),
-    ]);
-    await log(ctx, 'فك تجميد اشتراك', { entity: 'freeze', entity_id: fr.id, client_id: c.id, details: `مدة التجميد ${days} يوم — نهاية الاشتراك ${s.end_date} → ${newEnd}` });
-    return json({ days, end_before: s.end_date, end_after: newEnd });
+    const r = await unfreezeCore(ctx, c, s, fr, { end: dateOrNull(b?.end_date), extend: b?.extend, mode: 'manual' });
+    return json(r);
   },
 
   // ---------------- Payments ----------------

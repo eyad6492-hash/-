@@ -963,6 +963,110 @@ async function main() {
     FAKE_TODAY = null;
   });
 
+  console.log('\nv2.3 — تجميد مرن وفك التجميد في أي وقت');
+  const FD = (k) => addD(today, 60 + k);  // simulated days
+  const freezes = async (id) => ok(await owner('GET', `/api/clients/${id}`), 'g').freezes;
+  const subOf = async (id) => ok(await owner('GET', `/api/clients/${id}`), 'g').client.sub;
+  let fz1;
+  await test('تجميد بدون مدة: العد يتوقف، وفك التجميد الآن يعيده نشطًا ويضيف أيام التجميد بالضبط', async () => {
+    FAKE_TODAY = FD(0);
+    fz1 = ok(await owner('POST', '/api/clients', { name: 'تجميد مرن', subscription: { start_date: FD(0), duration_months: 3, amount: 3000 } }), 'c').id;
+    FAKE_TODAY = FD(10);
+    const s0 = await subOf(fz1); const left0 = s0.days_left, end0 = s0.end_date;
+    const fr = ok(await owner('POST', `/api/clients/${fz1}/freeze`, { reason: 'سفر' }), 'freeze');
+    assert.equal(fr.expected_end_date, null, 'no mandatory duration'); assert.equal(fr.start_date, FD(10));
+    FAKE_TODAY = FD(17);
+    const g = ok(await owner('GET', `/api/clients/${fz1}`), 'g');
+    assert.equal(g.client.status, 'frozen'); assert.equal(g.client.sub.state, 'frozen');
+    assert.equal(g.client.sub.days_left, left0, 'remaining days do not decrease while frozen');
+    assert.equal(g.client.sub.freeze.days, 7); assert.equal(g.client.sub.freeze.projected_end, addD(end0, 7));
+    const u = ok(await owner('POST', `/api/clients/${fz1}/unfreeze`, {}), 'unfreeze now');
+    assert.equal(u.days, 7); assert.equal(u.end_after, addD(end0, 7)); assert.equal(u.end_date, FD(17));
+    const a = ok(await owner('GET', `/api/clients/${fz1}`), 'a');
+    assert.equal(a.client.status, 'active'); assert.equal(a.client.sub.status, 'active'); assert.equal(a.client.sub.end_date, addD(end0, 7));
+    assert.equal(a.client.sub.days_left, left0, 'no day lost and none counted twice');
+    assert.equal(a.client.sub.freeze, null);
+    const f0 = a.freezes[0]; assert.equal(f0.actual_days, 7); assert.equal(f0.unfreeze_mode, 'manual'); assert.ok(f0.unfrozen_at && f0.created_at);
+    FAKE_TODAY = FD(20);
+    assert.equal((await subOf(fz1)).days_left, left0 - 3, 'counting resumes after unfreeze');
+  });
+  await test('فك التجميد قبل التاريخ المتوقع: يُحتسب الفعلي فقط', async () => {
+    FAKE_TODAY = FD(20);
+    const end0 = (await subOf(fz1)).end_date;
+    ok(await owner('POST', `/api/clients/${fz1}/freeze`, { expected_end_date: FD(40) }), 'freeze with expected date');
+    FAKE_TODAY = FD(23);
+    const g = await subOf(fz1); assert.equal(g.freeze.expected_end_date, FD(40)); assert.equal(g.freeze.auto_unfreeze, false);
+    const u = ok(await owner('POST', `/api/clients/${fz1}/unfreeze`, {}), 'early');
+    assert.equal(u.days, 3); assert.equal(u.end_after, addD(end0, 3), 'only the 3 real days, not the expected 20');
+    assert.equal((await freezes(fz1)).length, 2, 'previous freezes kept');
+  });
+  await test('التاريخ المتوقع بدون تفعيل تلقائي: لا يُفك تلقائيًا، ويظهر تنبيه', async () => {
+    FAKE_TODAY = FD(30);
+    ok(await owner('POST', `/api/clients/${fz1}/freeze`, { expected_end_date: FD(33) }), 'f');
+    FAKE_TODAY = FD(36);
+    const d = ok(await owner('GET', '/api/dashboard'), 'dash');
+    assert.equal((await subOf(fz1)).status, 'frozen', 'still frozen after the expected date');
+    assert.ok(d.alerts.some((x) => x.type === 'unfreeze_due' && x.client_id === fz1));
+    const end0 = (await subOf(fz1)).end_date;
+    const u = ok(await owner('POST', `/api/clients/${fz1}/unfreeze`, {}), 'u'); assert.equal(u.days, 6); assert.equal(u.end_after, addD(end0, 6));
+  });
+  await test('فك تلقائي فقط عند تفعيله: في التاريخ المتوقع وبأيامه الفعلية', async () => {
+    FAKE_TODAY = FD(40);
+    const end0 = (await subOf(fz1)).end_date;
+    ok(await owner('POST', `/api/clients/${fz1}/freeze`, { expected_end_date: FD(44), auto_unfreeze: true }), 'f');
+    FAKE_TODAY = FD(43);
+    assert.equal((await subOf(fz1)).status, 'frozen');
+    FAKE_TODAY = FD(46);  // opened two days after the expected date — unfreezes on the expected date itself
+    ok(await owner('GET', '/api/dashboard'), 'dash');
+    const g = ok(await owner('GET', `/api/clients/${fz1}`), 'g');
+    assert.equal(g.client.status, 'active'); assert.equal(g.client.sub.end_date, addD(end0, 4));
+    assert.equal(g.freezes[0].unfreeze_mode, 'auto'); assert.equal(g.freezes[0].end_date, FD(44)); assert.equal(g.freezes[0].actual_days, 4);
+    ok(await owner('GET', '/api/dashboard'), 'again');
+    assert.equal((await subOf(fz1)).end_date, addD(end0, 4), 'auto unfreeze runs once');
+  });
+  await test('تعديل التاريخ المتوقع وإلغاؤه، والتحقق من التواريخ', async () => {
+    FAKE_TODAY = FD(50);
+    assert.equal((await owner('POST', `/api/clients/${fz1}/freeze`, { start_date: FD(55) })).status, 400, 'no future start');
+    assert.equal((await owner('POST', `/api/clients/${fz1}/freeze`, { expected_end_date: FD(50) })).status, 400, 'expected must be after start');
+    ok(await owner('POST', `/api/clients/${fz1}/freeze`, { expected_end_date: FD(60), auto_unfreeze: true }), 'f');
+    ok(await owner('PUT', `/api/clients/${fz1}/freeze`, { expected_end_date: null }), 'clear');
+    let z = (await subOf(fz1)).freeze; assert.equal(z.expected_end_date, null); assert.equal(z.auto_unfreeze, false);
+    ok(await owner('PUT', `/api/clients/${fz1}/freeze`, { expected_end_date: FD(58), auto_unfreeze: false }), 'set');
+    z = (await subOf(fz1)).freeze; assert.equal(z.expected_end_date, FD(58));
+    FAKE_TODAY = FD(52);
+    assert.equal((await owner('POST', `/api/clients/${fz1}/unfreeze`, { end_date: FD(53) })).status, 400, 'no future unfreeze date');
+    assert.equal((await owner('POST', `/api/clients/${fz1}/unfreeze`, { end_date: FD(49) })).status, 400, 'not before the freeze');
+    const end0 = (await subOf(fz1)).end_date;
+    const u = ok(await owner('POST', `/api/clients/${fz1}/unfreeze`, { end_date: FD(51) }), 'backdated'); assert.equal(u.days, 1); assert.equal(u.end_after, addD(end0, 1));
+  });
+  await test('ضغطتان متزامنتان على «فك التجميد الآن» لا تمددان الاشتراك مرتين', async () => {
+    FAKE_TODAY = FD(60);
+    ok(await owner('POST', `/api/clients/${fz1}/freeze`, {}), 'f');
+    FAKE_TODAY = FD(65);
+    const end0 = (await subOf(fz1)).end_date;
+    const rs = await Promise.all([owner('POST', `/api/clients/${fz1}/unfreeze`, {}), owner('POST', `/api/clients/${fz1}/unfreeze`, {})]);
+    assert.equal(rs.filter((r) => r.status === 200).length, 1); assert.equal(rs.filter((r) => r.status === 400).length, 1);
+    assert.equal((await subOf(fz1)).end_date, addD(end0, 5), 'extended exactly once');
+    const fs = await freezes(fz1);
+    assert.equal(fs.length, 6, 'all six freezes kept in history'); assert.ok(fs.every((f) => f.end_date && f.unfrozen_at));
+    const log = ok(await owner('GET', `/api/activity?client_id=${fz1}`), 'log');
+    const items = log.items || log;
+    if (Array.isArray(items)) assert.ok(items.filter((x) => x.action === 'فك تجميد اشتراك').length >= 4);
+  });
+  await test('اشتراك شهري مفتوح: فك التجميد الآن يزيح المواعيد بأيام التجميد', async () => {
+    FAKE_TODAY = FD(0);
+    const oc = ok(await owner('POST', '/api/clients', { name: 'شهري تجميد مرن', subscription: { sub_type: 'open', monthly_amount: 700, start_date: FD(0) } }), 'c').id;
+    ok(await owner('POST', `/api/clients/${oc}/payments`, { amount: 700, date: FD(0) }), 'pay');
+    FAKE_TODAY = FD(5);
+    const nd0 = (await subOf(oc)).next_due;
+    ok(await owner('POST', `/api/clients/${oc}/freeze`, {}), 'f');
+    FAKE_TODAY = FD(14);
+    const frozen = await subOf(oc); assert.equal(frozen.next_due, null); assert.equal(frozen.pay_status, 'frozen');
+    ok(await owner('POST', `/api/clients/${oc}/unfreeze`, {}), 'u');
+    assert.equal((await subOf(oc)).next_due, addD(nd0, 9));
+    FAKE_TODAY = null;
+  });
+
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {
     const d = ok(await owner('GET', '/api/dashboard'), 'd'); assert.ok(d.stats.clients_total >= 1);

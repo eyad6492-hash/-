@@ -2,6 +2,7 @@
 import { HttpError, bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, newId, notFound, nowISO, numOrNull, intOrNull, oneOf, parseArr, readJson, reqStr, str, url } from '../lib/util.js';
 import { log, need, can, userPerms } from '../lib/context.js';
 import { loadClientsDerived } from '../lib/derive.js';
+import { effectiveStart, runAutoUnfreeze } from '../lib/freeze.js';
 import { addDays, diffDays, trialState } from '../lib/shim.js';
 import { DEFAULT_QUICK_CHECKLIST, TRIAL_STATUS, PAY_STATUS, computeDues } from '../../public/js/shared.js';
 import { createClient } from './clients.js';
@@ -72,8 +73,8 @@ export const v11Routes = {
     const db = ctx.env.DB, t = ctx.today;
     const { results: subs } = await db.prepare("SELECT s.*, c.name, c.phone, c.store_name, c.logo, c.status AS client_status FROM subscriptions s JOIN clients c ON c.id = s.client_id WHERE s.is_current = 1 AND c.status NOT IN ('former') AND c.billing_model != 'commission'").all();
     const { results: pays } = await db.prepare('SELECT id, client_id, subscription_id, amount, date, type, prev_due_date, voided_at, created_at FROM payments WHERE voided_at IS NULL').all();
-    const { results: frs } = await db.prepare('SELECT client_id, MAX(start_date) s FROM freezes WHERE end_date IS NULL GROUP BY client_id').all();
-    const frBy = Object.fromEntries(frs.map((f) => [f.client_id, f.s]));
+    const { results: frs } = await db.prepare('SELECT * FROM freezes WHERE end_date IS NULL ORDER BY start_date').all();
+    const frBy = Object.fromEntries(frs.map((f) => [f.client_id, effectiveStart(f, ctx.settings.timezone)]));
     const byClient = {}; for (const p of pays) (byClient[p.client_id] ||= []).push(p);
     const monthStart = t.slice(0, 8) + '01', prevMonth = addDays(monthStart, -1).slice(0, 8) + '01';
     const items = [];
@@ -378,6 +379,6 @@ export async function runAlerts(ctx, { at = new Date(), dry = false } = {}) {
   if (!dry) await ctx.env.DB.prepare('DELETE FROM alert_log WHERE sent_at < ?').bind(new Date(Date.now() - 120 * 864e5).toISOString()).run();
   return out;
 }
-export const runDailyNotifications = (ctx) => runAlerts(ctx).then((r) => r.sent.length);
+export const runDailyNotifications = async (ctx) => { await runAutoUnfreeze(ctx).catch((e) => console.error('auto unfreeze', e?.message)); return runAlerts(ctx).then((r) => r.sent.length); };
 
 export { PAY_STATUS };

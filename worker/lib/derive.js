@@ -1,4 +1,5 @@
 import { addDays, diffDays, parseArr, computeBilling, tenure } from './shim.js';
+import { freezeInfo } from './freeze.js';
 
 /**
  * Loads every client with its current subscription and payment totals, and
@@ -15,6 +16,8 @@ export async function loadClientsDerived(ctx, where = '', args = []) {
   const { results: lastPay } = await db.prepare('SELECT client_id, MAX(date) AS last, SUM(amount) AS total FROM payments WHERE voided_at IS NULL GROUP BY client_id').all();
   const { results: lastFu } = await db.prepare('SELECT client_id, MAX(date) AS last FROM followups GROUP BY client_id').all();
   const { results: lastRep } = await db.prepare('SELECT client_id, MAX(created_at) AS last FROM reports GROUP BY client_id').all();
+  const { results: frs } = await db.prepare('SELECT * FROM freezes WHERE end_date IS NULL ORDER BY start_date').all();
+  const frBy = Object.fromEntries(frs.map((f) => [f.client_id, f]));
   const { results: camps } = await db.prepare("SELECT client_id, COUNT(*) AS n, SUM(CASE WHEN status IN ('optimize','rejected','stopped') THEN 1 ELSE 0 END) AS attention FROM campaigns WHERE status IN ('active','optimize','review','rejected','stopped','paused') GROUP BY client_id").all();
   const subBy = Object.fromEntries(subs.map((s) => [s.client_id, s]));
   const paidBy = Object.fromEntries(paid.map((p) => [p.subscription_id, p]));
@@ -22,20 +25,24 @@ export async function loadClientsDerived(ctx, where = '', args = []) {
   const fuBy = Object.fromEntries(lastFu.map((p) => [p.client_id, p.last]));
   const repBy = Object.fromEntries(lastRep.map((p) => [p.client_id, p.last]));
   const campBy = Object.fromEntries(camps.map((c) => [c.client_id, c]));
-  return clients.map((c) => derive(ctx, c, subBy[c.id], paidBy[subBy[c.id]?.id]?.total || 0, {
+  return clients.map((c) => derive(ctx, c, subBy[c.id], paidBy[subBy[c.id]?.id]?.total || 0, frBy[c.id], {
     last_payment: lpBy[c.id]?.last || null, total_paid_all: lpBy[c.id]?.total || 0,
     last_followup: fuBy[c.id] || null, last_report: repBy[c.id] || null,
     campaigns_active: campBy[c.id]?.n || 0, campaigns_attention: campBy[c.id]?.attention || 0,
   }));
 }
 
-export function deriveSub(ctx, sub, paid, client) {
+export function deriveSub(ctx, sub, paid, client, openFr = null) {
   if (!sub) return null;
   const s = ctx.settings, today = ctx.today;
   const open = sub.sub_type === 'open';
   const soonDays = client?.pay_alert_enabled && Number(client.pay_alert_days) > 0 ? Number(client.pay_alert_days) : Number(s.due_soon_days) || 3;
   const bill = computeBilling(sub, paid, today, { grace: Number(s.payment_grace_days) || 0, soonDays });
-  const days_left = open ? null : diffDays(today, sub.end_date);
+  // While frozen the paid period stops counting: remaining days are frozen at the freeze start, and the
+  // end date the client will get (if unfrozen today) is the current end + the frozen days so far.
+  const fz = sub.status === 'frozen' ? freezeInfo(openFr, today, s.timezone) : null;
+  const days_left = open ? null : fz ? diffDays(fz.since, sub.end_date) : diffDays(today, sub.end_date);
+  if (fz) { fz.extend = !!s.freeze_extend; fz.projected_end = open ? null : s.freeze_extend ? addDays(sub.end_date, fz.days) : sub.end_date; }
   const amount = Number(sub.amount) || 0;
   const monthlyMode = !!bill.monthly;
   const remaining = sub.status === 'frozen' ? 0 : monthlyMode ? bill.owed_now : Math.max(amount - paid, 0);
@@ -52,11 +59,12 @@ export function deriveSub(ctx, sub, paid, client) {
   return {
     ...sub, platforms: parseArr(sub.platforms), open, end_date: open ? null : sub.end_date, days_left, paid, remaining,
     pay_status, partial: bill.partial, state, billing: bill, next_due: bill.next_due, amount_due: bill.amount_due, days_to_due: bill.days_to_due, pay_alert: alertOn,
+    freeze: fz, days_paused: !!fz,
   };
 }
 
-function derive(ctx, c, sub, paid, extra) {
-  const d = deriveSub(ctx, sub, paid, c);
+function derive(ctx, c, sub, paid, openFr, extra) {
+  const d = deriveSub(ctx, sub, paid, c, openFr);
   const flags = [];
   if (c.status === 'former' || c.archived_at) flags.push('former');
   if (c.status === 'frozen' || d?.state === 'frozen') flags.push('frozen');

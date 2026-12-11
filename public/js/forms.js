@@ -1,5 +1,5 @@
 // Reusable form sheets. Each returns the API result (truthy) when saved, or undefined when cancelled.
-import { html, raw, icon, field, inp, sel, ta, checks, formSheet, sheet, toast, readImageAsDataURL, esc, moneyText, date, logo } from './ui.js';
+import { html, raw, icon, field, inp, sel, ta, checks, formSheet, sheet, toast, readImageAsDataURL, esc, moneyText, date, logo, confirmBox } from './ui.js';
 import { get, post, put, lookups, invalidate } from './api.js';
 import { state } from './app.js';
 import { GOALS, DEFAULT_KPI, kpiChoices, kpiLabel, goalLabel } from './goals.js';
@@ -511,28 +511,57 @@ export async function alertForm(client) {
 }
 
 export async function freezeForm(client) {
+  const extendTxt = state.settings.freeze_extend ? 'تتوقف مدة الاشتراك عن الاحتساب أثناء التجميد، وعند فك التجميد تُضاف أيام التجميد الفعلية لنهاية الاشتراك (ومواعيد الدفع الشهرية) تلقائيًا.' : 'لن يتم تمديد الاشتراك بأيام التجميد (حسب الإعدادات).';
   return formSheet({
     title: `تجميد اشتراك ${client.name}`,
-    body: html`<div class="form-grid cols-2">${field('تاريخ بداية التجميد', inp('start_date', today(), { type: 'date', req: true }))}
-      ${field('المدة المتوقعة (يوم) — اختياري', inp('expected_days', '', { type: 'number', min: 1 }))}</div>
+    body: html`<div class="form-grid cols-2">${field('تاريخ بداية التجميد', inp('start_date', today(), { type: 'date', req: true, attrs: `max="${today()}"` }))}
+      ${field('التاريخ المتوقع لفك التجميد — اختياري', inp('expected_end_date', '', { type: 'date', attrs: `min="${addDays(today(), 1)}"` }))}</div>
+      <label class="check" data-auto-wrap style="opacity:.5"><input type="checkbox" name="auto_unfreeze" disabled> فك التجميد تلقائيًا في التاريخ المتوقع</label>
+      <p class="xs muted" style="margin:0">بدون تاريخ أو بدون التفعيل التلقائي: يبقى الاشتراك مجمدًا حتى تضغط «فك التجميد الآن» — ويمكنك فكه في أي وقت حتى قبل التاريخ المتوقع.</p>
       ${field('السبب', inp('reason', '', { ph: 'سفر، توقف المتجر مؤقتًا…' }))}
       ${field('ملاحظات', ta('notes', '', '', 2))}
       <label class="check"><input type="checkbox" name="pause_work" ${state.settings.freeze_pause_work ? raw('checked') : ''}> إيقاف المتابعة اليومية والمهام خلال التجميد</label>
-      <p class="muted small" style="margin:0">عند فك التجميد ${state.settings.freeze_extend ? 'سيتم تمديد نهاية الاشتراك تلقائيًا بمدة التجميد الفعلية.' : 'لن يتم تمديد الاشتراك (حسب الإعدادات).'}</p>`,
+      <p class="muted small" style="margin:0">${extendTxt}</p>`,
     submit: 'تجميد الاشتراك',
-    onSubmit: async (d) => { const r = await post(`/api/clients/${client.id}/freeze`, d); toast('تم تجميد الاشتراك'); return r; },
+    onMount: (el) => {
+      const ex = el.querySelector('[name=expected_end_date]'), au = el.querySelector('[name=auto_unfreeze]'), w = el.querySelector('[data-auto-wrap]');
+      const sync = () => { au.disabled = !ex.value; if (!ex.value) au.checked = false; w.style.opacity = ex.value ? '' : '.5'; };
+      ex.addEventListener('input', sync); ex.addEventListener('change', sync);
+    },
+    onSubmit: async (d) => {
+      const r = await post(`/api/clients/${client.id}/freeze`, { ...d, expected_end_date: d.expected_end_date || null, auto_unfreeze: !!d.auto_unfreeze });
+      toast(r.expected_end_date ? `تم تجميد الاشتراك — متوقع حتى ${date(r.expected_end_date)}${r.auto_unfreeze ? ' (فك تلقائي)' : ''}` : 'تم تجميد الاشتراك — حتى تفك التجميد يدويًا'); return r;
+    },
   });
 }
-export async function unfreezeForm(client) {
+/** Edit or clear the expected unfreeze date / automatic unfreeze of the open freeze. */
+export async function freezeEditForm(client, fz) {
   return formSheet({
-    title: `فك تجميد ${client.name}`,
-    body: html`${field('تاريخ فك التجميد', inp('end_date', today(), { type: 'date', req: true }))}
+    title: `تعديل تجميد ${client.name}`,
+    body: html`${field('التاريخ المتوقع لفك التجميد — اختياري', inp('expected_end_date', fz.expected_end_date || '', { type: 'date', attrs: `min="${addDays(fz.since, 1)}"` }))}
+      <label class="check"><input type="checkbox" name="auto_unfreeze" ${fz.auto_unfreeze ? raw('checked') : ''}> فك التجميد تلقائيًا في التاريخ المتوقع</label>
+      <p class="xs muted" style="margin:0">اترك التاريخ فارغًا ليبقى التجميد مفتوحًا بلا مدة حتى تفكه يدويًا.</p>`,
+    submit: 'حفظ',
+    onSubmit: async (d) => { await put(`/api/clients/${client.id}/freeze`, { expected_end_date: d.expected_end_date || null, auto_unfreeze: !!d.auto_unfreeze }); toast('تم حفظ إعدادات التجميد'); return true; },
+  });
+}
+const unfrozenToast = (r) => toast(`✅ تم فك التجميد — عاد الاشتراك نشطًا. مدة التجميد ${r.days} يوم${r.end_after !== r.end_before ? ` — النهاية الجديدة ${date(r.end_after)}` : ''}`);
+/** «فك التجميد الآن» — one tap + confirmation, any time (the expected date never blocks it). */
+export async function unfreezeNow(client, fz) {
+  const days = fz?.days ?? 0;
+  const msg = `فك تجميد اشتراك ${client.name} الآن؟${fz ? ` مدة التجميد ${days} يوم (من ${date(fz.since)} حتى اليوم)` : ''}${fz?.projected_end ? ` — نهاية الاشتراك ستصبح ${date(fz.projected_end)}` : ''}${fz?.expected_end_date && fz.expected_end_date > today() ? ` — قبل التاريخ المتوقع ${date(fz.expected_end_date)}` : ''}. تعود الحالة إلى «نشط» مباشرة.`;
+  if (!(await confirmBox(msg, { ok: 'فك التجميد الآن', title: 'فك التجميد الآن' }))) return;
+  const r = await post(`/api/clients/${client.id}/unfreeze`, {}).catch((e) => { toast(e.message, 'err'); return null; });
+  if (r) unfrozenToast(r);
+  return r;
+}
+export async function unfreezeForm(client, fz) {
+  return formSheet({
+    title: `فك تجميد ${client.name} بتاريخ محدد`,
+    body: html`${field('تاريخ فك التجميد (اليوم أو تاريخ سابق)', inp('end_date', today(), { type: 'date', req: true, attrs: `max="${today()}"${fz ? ` min="${fz.since}"` : ''}` }))}
       <label class="check"><input type="checkbox" name="extend" ${state.settings.freeze_extend ? raw('checked') : ''}> تمديد نهاية الاشتراك بمدة التجميد</label>`,
     submit: 'فك التجميد',
-    onSubmit: async (d) => {
-      const r = await post(`/api/clients/${client.id}/unfreeze`, d);
-      toast(`تم فك التجميد — مدة التجميد ${r.days} يوم${r.end_after !== r.end_before ? ` — النهاية الجديدة ${r.end_after}` : ''}`); return r;
-    },
+    onSubmit: async (d) => { const r = await post(`/api/clients/${client.id}/unfreeze`, d); unfrozenToast(r); return r; },
   });
 }
 

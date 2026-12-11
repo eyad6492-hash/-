@@ -1,6 +1,7 @@
 import { HttpError, bad, dateOrNull, json, newId, nowISO, parseArr, readJson, reqStr, str } from '../lib/util.js';
 import { log, need, can, SETTINGS_DEFAULTS } from '../lib/context.js';
 import { loadClientsDerived } from '../lib/derive.js';
+import { runAutoUnfreeze } from '../lib/freeze.js';
 import { addDays, addMonths, diffDays, computeMetrics } from '../lib/shim.js';
 import { encryptWithPassphrase, decryptWithPassphrase, encryptVault, decryptVault, vaultAvailable, sha256hex } from '../lib/crypto.js';
 import { TASK_PRIORITY } from '../../public/js/shared.js';
@@ -47,6 +48,7 @@ export const systemRoutes = {
   'GET /api/dashboard': async (ctx) => {
     need(ctx, 'clients.view');
     const db = ctx.env.DB, t = ctx.today, money = can(ctx, 'payments.view');
+    await runAutoUnfreeze(ctx);  // only freezes that asked for an automatic unfreeze on their expected date
     const all = await loadClientsDerived(ctx);
     const cur = all.filter((c) => c.status !== 'former');
     const subs = cur.map((c) => c.sub).filter(Boolean);
@@ -118,7 +120,11 @@ export const systemRoutes = {
       else if (s && !s.open && s.state === 'expiring') alerts.push({ type: 'renewal', level: 'info', client_id: c.id, text: `موعد تجديد ${c.name} قريب (${s.end_date})` });
       if (s && s.state === 'expired') alerts.push({ type: 'expired', level: 'danger', client_id: c.id, text: `اشتراك ${c.name} منتهي منذ ${-s.days_left} يوم` });
       if (money && s && s.pay_status === 'late' && !s.pay_alert) alerts.push({ type: 'late', level: 'danger', client_id: c.id, text: `${c.name} متأخر في الدفع — المتبقي ${Math.round(s.remaining)}` });
-      if (c.status === 'frozen') alerts.push({ type: 'frozen', level: 'info', client_id: c.id, text: `اشتراك ${c.name} مجمد` });
+      if (c.status === 'frozen') {
+        const fz = s?.freeze;
+        if (fz?.expected_passed && !fz.auto_unfreeze) alerts.push({ type: 'unfreeze_due', level: 'warn', client_id: c.id, text: `${c.name}: وصل التاريخ المتوقع لفك التجميد (${fz.expected_end_date}) — افتح العميل واضغط «فك التجميد الآن» إن أردت` });
+        else alerts.push({ type: 'frozen', level: 'info', client_id: c.id, text: `اشتراك ${c.name} مجمد${fz ? ` منذ ${fz.days} يوم` : ''}${fz?.expected_end_date ? ` — متوقع حتى ${fz.expected_end_date}` : ''}` });
+      }
       if (c.next_contact_date && c.next_contact_date <= t) alerts.push({ type: 'contact', level: 'warn', client_id: c.id, text: `${c.name} يحتاج تواصل (${c.next_contact_date})` });
     }
     if (can(ctx, 'campaigns.view')) {

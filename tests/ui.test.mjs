@@ -319,6 +319,29 @@ try {
     await page.click(`[data-round="${rv0.id}"]`); await wait(800); await shot('138-review-round-detail');
     if (!(await page.locator('.sheet').count())) errors.push('[review] history row does not open details');
   } else errors.push('[review] expected an active round with clients, got ' + JSON.stringify({ s: rv0.status, r: rv0.remaining }));
+  // v2.3: flexible freeze — freeze with an optional expected date, then «فك التجميد الآن» before that date
+  {
+    const cid = 'demo_c6';
+    const cl = async () => page.evaluate(async (id) => (await (await fetch('/api/clients/' + id)).json()), cid);
+    let st = await cl();
+    if (st.client.status === 'frozen') await page.evaluate(async (id) => fetch(`/api/clients/${id}/unfreeze`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'mbcc' }, body: '{}' }), cid);
+    await page.goto(`${BASE}/#/clients/${cid}?tab=summary`); await wait(1000);
+    await page.click('[data-act="freeze"]'); await wait(500);
+    const exp = await page.evaluate(() => { const d = new Date(Date.now() + 20 * 864e5); return d.toISOString().slice(0, 10); });
+    if (!(await page.locator('.sheet [name=auto_unfreeze][disabled]').count())) errors.push('[freeze] auto option should need an expected date');
+    await page.fill('.sheet [name=expected_end_date]', exp); await page.dispatchEvent('.sheet [name=expected_end_date]', 'change');
+    await page.fill('.sheet [name=reason]', 'اختبار تجميد'); await shot('140-freeze-form');
+    await page.click('.sheet [data-submit]'); await wait(1500); await shot('141-frozen-card');
+    st = await cl();
+    if (st.client.status !== 'frozen' || st.client.sub.freeze?.expected_end_date !== exp || st.client.sub.freeze.auto_unfreeze) errors.push('[freeze] not saved: ' + JSON.stringify(st.client.sub.freeze));
+    if (!(await page.locator('#main [data-act="unfreeze-now"]').count())) errors.push('[freeze] no «فك التجميد الآن» button');
+    await page.click('#main .card [data-act="unfreeze-now"]'); await wait(500); await shot('142-unfreeze-confirm');
+    await page.click('.sheet [data-ok]'); await wait(1500); await shot('143-unfrozen');
+    st = await cl();
+    if (st.client.status !== 'active' || st.client.sub.status !== 'active' || st.freezes[0].unfreeze_mode !== 'manual' || !st.freezes[0].unfrozen_at) errors.push('[freeze] unfreeze-now failed: ' + JSON.stringify({ s: st.client.status, f: st.freezes[0] }));
+    await page.goto(`${BASE}/#/clients/${cid}?tab=subscription`); await wait(1000); await shot('144-freeze-history');
+    if (!(await page.textContent('#main')).includes('قبل التاريخ المتوقع')) errors.push('[freeze] history does not show early unfreeze');
+  }
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });
   const dp = await desk.newPage(); dp.on('pageerror', (e) => errors.push(`[desktop] ${e.message}`));
