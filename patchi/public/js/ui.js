@@ -194,7 +194,7 @@ export function lightbox(src) {
 }
 document.addEventListener('click', (e) => { const im = e.target.closest?.('img[data-zoom]'); if (im) lightbox(im.dataset.zoom || im.src); });
 
-const TONE = { paid: 'green', partial: 'amber', unpaid: '', overdue: 'red', order: 'blue', void: '', done: 'green', planned: 'blue', missed: 'red', postponed: 'amber', unreachable: 'red', active: 'green', inactive: '', prospect: 'gold', ok: 'green', error: 'red', running: 'blue' };
+const TONE = { paid: 'green', partial: 'amber', unpaid: '', overdue: 'red', order: 'blue', draft: 'blue', void: '', done: 'green', planned: 'blue', missed: 'red', postponed: 'amber', unreachable: 'red', active: 'green', inactive: '', prospect: 'gold', ok: 'green', error: 'red', running: 'blue' };
 export const badge = (key, text) => html`<span class="badge ${TONE[key] ?? key}">${text}</span>`;
 export const invBadge = (inv, today) => { const k = invoiceStatus(inv, today); return badge(k, INVOICE_STATUS[k]); };
 export const kpi = (label, value, { sub = '', href, dark, id } = {}) => { const inner = html`<div class="lbl">${label}</div><div class="val" ${id ? raw(`data-k="${id}"`) : ''}>${value}</div>${sub ? html`<div class="sub">${sub}</div>` : ''}`; return href ? html`<a class="kpi ${dark ? 'dark' : ''}" href="${href}">${inner}</a>` : html`<div class="kpi ${dark ? 'dark' : ''}">${inner}</div>`; };

@@ -124,7 +124,7 @@ async function report(ctx) {
   for (const [k, a, b] of [['p', from, to], ['pp', pFrom, pTo]]) add(k, `SELECT COALESCE(ROUND(SUM(t.amount),2),0) AS v, COUNT(*) AS n FROM ${PAY} AND t.paid_on ${BETW}`, ...F.args, a, b);
   for (const [k, a, b] of [['v', from, to], ['vp', pFrom, pTo]]) add(k, `SELECT COUNT(*) AS n, COUNT(DISTINCT t.salon_id) AS salons FROM ${VIS} AND t.visit_on ${BETW}`, ...F.args, a, b);
   const G = f(); add('units', `SELECT COALESCE(SUM(ii.quantity),0) AS n FROM invoice_items ii JOIN invoices t ON t.id = ii.invoice_id ${J} WHERE t.stage = 'invoice' AND ${G.sql} ${lineW} AND t.issued_on ${BETW}`, ...G.args, ...la, from, to);
-  add('open', `SELECT COALESCE((SELECT SUM(t.total) FROM invoices t ${J} WHERE t.stage = 'invoice' AND ${F.sql} AND t.issued_on < ?),0) - COALESCE((SELECT SUM(t.amount) FROM payments t ${J} WHERE t.voided = 0 AND ${F.sql} AND t.paid_on < ?),0) AS v`, ...F.args, from, ...F.args, from);
+  add('open', `SELECT COALESCE((SELECT SUM(t.total - t.credits) FROM invoices t ${J} WHERE t.stage = 'invoice' AND ${F.sql} AND t.issued_on < ?),0) - COALESCE((SELECT SUM(t.amount) FROM payments t ${J} WHERE t.voided = 0 AND ${F.sql} AND t.paid_on < ?),0) AS v`, ...F.args, from, ...F.args, from);
   add('debt', `SELECT COALESCE(ROUND(SUM(t.total - t.paid),2),0) AS v, COALESCE(ROUND(SUM(CASE WHEN t.due_on < ? THEN t.total - t.paid END),2),0) AS overdue FROM invoices t ${J} WHERE t.stage = 'invoice' AND ${F.sql}`, ctx.today, ...F.args);
   const span = nMonths > 1 ? 7 : 10; // one month or less → per day, otherwise per month
   add('t_s', `SELECT substr(t.issued_on,1,${span}) AS k, ROUND(SUM(t.val),2) AS v, COUNT(*) AS n FROM ${INV} AND t.issued_on ${BETW} GROUP BY 1 ORDER BY 1`, ...ia, from, to);

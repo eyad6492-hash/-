@@ -11,7 +11,7 @@
     "deploy": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "restore:sql": "node scripts/restore.mjs",
     "test": "npm run build && node tests/unit.test.mjs && node tests/api.test.mjs",
-    "test:ui": "npm run build && node tests/ui.test.mjs",
+    "test:ui": "npm run build && node tests/ui.test.mjs && node tests/zoho-ui.test.mjs",
     "icons": "python3 scripts/build-icons.py"
   },
   "devDependencies": {

@@ -12,13 +12,15 @@
   ],
   // Private storage: visit photos, payment proofs, documents, daily backups. Served only through /api/files/:id.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "patchi-hair-crm-files" }],
-  "observability": { "enabled": true }
-  // Accounting sync, alerts and the daily backup run while the site is in use (see jobsOnUse in worker/index.js),
-  // because the account's 5 free cron triggers are taken. With a free slot or a paid plan, also add:
-  //   "triggers": { "crons": ["*/30 * * * *"] }
+  "observability": { "enabled": true },
+  // Background jobs (Zoho sync, alerts, daily backup): an alarm every 5 minutes, because the account's 5 free cron
+  // triggers are taken by other Workers. See Ticker in worker/index.js.
+  "durable_objects": { "bindings": [{ "name": "TICKER", "class_name": "Ticker" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ticker"] }]
   // Secrets (never commit): npx wrangler secret put <NAME>
   //   SETUP_TOKEN            required once, to create the first admin
-  //   ACCOUNTING_API_KEY     optional, accounting system read-only key
+  //   ZOHO_CLIENT_ID         Zoho Books link: OAuth client from api-console.zoho.com
+  //   ZOHO_CLIENT_SECRET     its secret; it also encrypts the stored tokens
   //   GOOGLE_MAPS_API_KEY    optional, road distances/times from Google Routes API
   //   ORS_API_KEY            optional alternative, OpenRouteService
 }

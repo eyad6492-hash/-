@@ -3,7 +3,7 @@ import { get, qs, lookups } from '../api.js';
 import { can, state } from '../app.js';
 import { periodBar, invoiceRow, staffSelect } from './common.js';
 
-const ST = { '': 'الكل', open: 'غير مكتملة السداد', overdue: 'متأخرة', partial: 'مدفوعة جزئياً', unpaid: 'غير مدفوعة', paid: 'مدفوعة', order: 'طلبات', void: 'ملغاة' };
+const ST = { '': 'الكل', open: 'غير مكتملة السداد', overdue: 'متأخرة', partial: 'مدفوعة جزئياً', unpaid: 'غير مدفوعة', paid: 'مدفوعة', order: 'طلبات ومسودات', void: 'ملغاة' };
 export async function render(el, { query }) {
   const bar = periodBar(query.status ? 'all' : 'month', { all: true }); const f = { status: query.status || '', q: '', user_id: '', city: '', product_id: '', min: '', max: '' }; let range = bar.initial;
   mount(el, html`${pageHead('المبيعات والفواتير', '', can('sales.create') ? html`<a class="btn primary" href="#/sales/new">${icon('plus', 'sm')} عملية بيع</a>` : '')}

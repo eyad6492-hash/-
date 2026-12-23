@@ -19,7 +19,7 @@ const PAGES = [
   ['/routes', 'routes', ROUTES_P, 'المسارات'], ['/routes/new', 'route-edit', ROUTES_P, 'مسار جديد'], ['/routes/:id', 'route', ROUTES_P, 'خطة الزيارات'], ['/routes/:id/edit', 'route-edit', ROUTES_P, 'تعديل المسار'],
   ['/targets', 'targets', null, 'الأهداف'], ['/performance', 'performance', null, 'الأداء'], ['/reports', 'reports', ['reports.view'], 'التقارير'], ['/alerts', 'alerts', null, 'التنبيهات'],
   ['/products', 'products', null, 'المنتجات'], ['/employees', 'employees', ['employees.view', 'employees.manage', 'employees.create', 'employees.permissions'], 'الموظفون'], ['/employees/:id', 'employee', null, 'ملف الموظف'], ['/roles', 'roles', ['employees.permissions'], 'الأدوار والصلاحيات'],
-  ['/accounting', 'accounting', ['accounting.manage'], 'النظام المحاسبي'], ['/import', 'import', ['import.manage'], 'استيراد البيانات'], ['/audit', 'audit', ['audit.view'], 'سجل النشاطات'], ['/settings', 'settings', ['settings.manage'], 'الإعدادات'],
+  ['/accounting', 'accounting', ['accounting.manage'], 'الربط مع Zoho'], ['/zoho-review', 'zoho-review', ['accounting.manage'], 'مراجعة بيانات Zoho'], ['/customers', 'customers', ['salons.view_all'], 'العملاء والمؤسسات'], ['/customers/:id', 'customer', ['salons.view_all'], 'ملف العميل'], ['/import', 'import', ['import.manage'], 'استيراد البيانات'], ['/audit', 'audit', ['audit.view'], 'سجل النشاطات'], ['/settings', 'settings', ['settings.manage'], 'الإعدادات'],
   ['/notifications', 'notifications', null, 'الإشعارات'], ['/account', 'account', null, 'حسابي'],
 ].map(([p, mod, perm, title]) => { const names = []; const re = new RegExp('^' + p.replace(/:[a-z]+/g, (m) => { names.push(m.slice(1)); return '([^/]+)'; }) + '$'); return { p, mod, perm, title, re, names }; }).sort((a, b) => a.names.length - b.names.length);
 
@@ -29,7 +29,7 @@ export const refresh = () => render();
 
 // ---------------- Menus: built from what the user may open ----------------
 export function menu() {
-  const m = [['/home', 'home', 'الرئيسية'], ...(isManager() && canAny('visits.create', ...ROUTES_P) ? [['/my-day', 'calendarCheck', 'يومي']] : []), ['/salons', 'store'], ['/invoices', 'receipt'], ['/payments', 'banknote'], ['/visits', 'mapPin'], ['/routes', 'route'], ['/targets', 'target'], ['/performance', 'trending', isManager() || can('employees.view') ? 'أداء الموظفين' : 'أدائي'], ['/reports', 'chart'], ['/alerts', 'clock'], ['/products', 'box'], ['/employees', 'users'], ['/accounting', 'cloud'], ['/import', 'upload'], ['/audit', 'history'], ['/settings', 'settings'], ['/account', 'user']];
+  const m = [['/home', 'home', 'الرئيسية'], ...(isManager() && canAny('visits.create', ...ROUTES_P) ? [['/my-day', 'calendarCheck', 'يومي']] : []), ['/salons', 'store'], ['/customers', 'users'], ['/invoices', 'receipt'], ['/payments', 'banknote'], ['/visits', 'mapPin'], ['/routes', 'route'], ['/targets', 'target'], ['/performance', 'trending', isManager() || can('employees.view') ? 'أداء الموظفين' : 'أدائي'], ['/reports', 'chart'], ['/alerts', 'clock'], ['/products', 'box'], ['/employees', 'users'], ['/accounting', 'cloud'], ['/import', 'upload'], ['/audit', 'history'], ['/settings', 'settings'], ['/account', 'user']];
   return m.map(([p, ic, label]) => { const r = PAGES.find((x) => x.p === p); return { href: '#' + p, ic, label: label || r.title, ok: !r.perm || canAny(...r.perm) }; }).filter((x) => x.ok);
 }
 function bottomItems() {
@@ -68,7 +68,7 @@ async function render() {
   $$('[data-nav]').forEach((a) => { const h = a.getAttribute('href').slice(1); a.classList.toggle('active', h === path || path.startsWith(h + '/') || (h === '/invoices' && path === '/sales/new')); });
   const fresh = document.createElement('div'); // page listeners die with the element
   const msg = (ic, text, retry) => { mount(fresh, html`<div class="empty">${icon(ic)}<div>${text}</div>${retry ? html`<button class="btn sm" data-reload style="margin-top:12px">${icon('refresh', 'sm')} إعادة المحاولة</button>` : ''}</div>`); view.replaceChildren(fresh); fresh.querySelector('[data-reload]')?.addEventListener('click', render); };
-  document.body.classList.toggle('no-fab', !!route && /new|\/edit|settings|roles|import|accounting|audit|account|reports|performance/.test(path)); window.scrollTo(0, 0);
+  document.body.classList.toggle('no-fab', !!route && /new|\/edit|settings|roles|import|accounting|zoho|customers|audit|account|reports|performance/.test(path)); window.scrollTo(0, 0);
   if (!route) return msg('alert', 'الصفحة غير موجودة'); setTitle(route.title); if (route.perm && !canAny(...route.perm)) return msg('lock', 'ليست لديك صلاحية لهذه الصفحة');
   const m = path.match(route.re), params = Object.fromEntries(route.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
   fresh.className = 'stack'; fresh.innerHTML = '<div class="skel" style="height:110px"></div><div class="skel"></div><div class="skel"></div>'; view.replaceChildren(fresh);

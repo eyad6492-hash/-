@@ -4,7 +4,9 @@ import { activeUsers, auditStmt, createContext, isFull, need, needAny, notifyStm
 import { cleanupOrphans, deleteFile, putFile, readFileBytes, LIMITS } from '../lib/files.js';
 import { computeAlerts } from '../lib/stats.js';
 import { planImport } from '../lib/importer.js';
-import { DEFAULT_CONFIG, ENTITIES, FIELD_MAP, checkConfig, duplicatePairs, fetchPage, loadIntegration, mergePair, runSync } from '../lib/accounting.js';
+import { ENTITIES, linkSalon, loadIntegration, mergePair, overview, preview, receiveNotice, retryFailed, reviewList, runSync, salonForCustomer, setInvoiceSalon, setMainSalon, setState, unlinkSalon } from '../lib/accounting.js';
+import { REGIONS, SCOPES, authUrl, connection, disconnect, finishAuth, keysSet, openReader, organizations, redirectUri } from '../lib/zoho.js';
+import { randomToken, sha256hex } from '../lib/crypto.js';
 import { dailyBackup, dump, listBackups } from '../lib/backup.js';
 import { routingProvider } from '../lib/routing.js';
 import { IMPORT_FIELDS } from '../../public/js/shared.js';
@@ -69,32 +71,67 @@ export const adminRoutes = {
   'POST /api/import/commit': async (ctx) => { need(ctx, 'import.manage'); const b = await readJson(ctx.req); if (!(await ctx.db.prepare('SELECT 1 FROM import_batches WHERE id = ? AND entity = ? AND created_by = ?').bind(String(b.batch_id), String(b.entity), ctx.user.id).first())) throw bad('عملية الاستيراد غير موجودة'); const p = await planImport(ctx, b.entity, b.rows, b.options || {}, b.batch_id); return json({ ...(await p.write()), errors: p.results.filter((r) => r.status === 'error') }); },
   'GET /api/import/history': async (ctx) => { need(ctx, 'import.manage'); return json({ items: (await ctx.db.prepare('SELECT b.*, u.full_name AS employee FROM import_batches b LEFT JOIN users u ON u.id = b.created_by ORDER BY b.created_at DESC LIMIT 30').all()).results }); },
 
-  // ---- Accounting ----
-  'GET /api/accounting': async (ctx) => {
-    need(ctx, 'accounting.manage'); const it = await loadIntegration(ctx);
-    const [logs, counts] = await ctx.db.batch([ctx.db.prepare('SELECT * FROM sync_logs ORDER BY started_at DESC LIMIT 20'), ctx.db.prepare("SELECT (SELECT COUNT(*) FROM salons WHERE external_id IS NOT NULL AND deleted_at IS NULL) AS customers, (SELECT COUNT(*) FROM products WHERE external_id IS NOT NULL) AS products, (SELECT COUNT(*) FROM invoices WHERE external_id IS NOT NULL AND stage = 'invoice') AS invoices, (SELECT COUNT(*) FROM payments WHERE external_id IS NOT NULL AND voided = 0) AS payments")]);
-    return json({ key_set: !!ctx.env.ACCOUNTING_API_KEY, integration: it && { name: it.name, entities: it.entities, auto_minutes: it.auto_minutes, status: it.status, last_error: it.last_error, last_sync_at: it.last_sync_at, config: it.config, pending: !!it.config.cursor }, defaults: DEFAULT_CONFIG, fields: FIELD_MAP, entity_labels: ENTITIES, counts: counts.results[0], logs: logs.results.map((l) => ({ ...l, counts: jsonParse(l.counts_json, {}), errors: jsonParse(l.errors_json, []) })), duplicates: await duplicatePairs(ctx) });
+  // ---- Zoho Integration Center (reading from Zoho only) ----
+  'GET /api/zoho': async (ctx) => {
+    need(ctx, 'accounting.manage'); const it = await loadIntegration(ctx), c = it?.config || {};
+    return json({ keys_set: keysSet(ctx.env), regions: Object.fromEntries(Object.entries(REGIONS).map(([k, r]) => [k, r.name])), redirect_uri: redirectUri(ctx), scopes: SCOPES, connection: await connection(ctx.env), link: it && { org: c.org || null, auto_minutes: it.auto_minutes, status: it.status, last_error: it.last_error, last_sync_at: it.last_sync_at, last_try: c.last_try || null, hook: !!c.hook_hash, hook_last: c.hook_last || null, resume: !!c.cursor, busy: !!it.lock_until && it.lock_until > nowISO() }, entities: ENTITIES, ...(await overview(ctx)) });
   },
-  'PUT /api/accounting': async (ctx) => {
-    need(ctx, 'accounting.manage'); const b = await readJson(ctx.req), config = checkConfig(b.config || {}, ctx.env), name = reqStr(b.name, 'اسم النظام المحاسبي', 80), ents = Object.keys(ENTITIES).filter((k) => (b.entities || []).includes(k)); if (!ents.length) throw bad('اختر نوع بيانات واحداً على الأقل'); const auto = [0, 30, 60, 180, 360, 720, 1440].includes(Number(b.auto_minutes)) ? Number(b.auto_minutes) : 0; const old = await loadIntegration(ctx);
-    await ctx.db.batch([ctx.db.prepare("INSERT INTO accounting_integrations (id, provider, name, config_json, entities_json, auto_minutes, updated_at) VALUES ('main','rest',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, config_json = excluded.config_json, entities_json = excluded.entities_json, auto_minutes = excluded.auto_minutes, updated_at = excluded.updated_at").bind(name, JSON.stringify(config), JSON.stringify(ents), auto, nowISO()), auditStmt(ctx, 'تعديل إعدادات الربط المحاسبي', { entity: 'accounting', label: name, before: old && { base_url: old.config.base_url, entities: old.entities, auto_minutes: old.auto_minutes }, after: { base_url: config.base_url, entities: ents, auto_minutes: auto } })]); return json({ ok: true });
+  'POST /api/zoho/connect': async (ctx) => { need(ctx, 'accounting.manage'); const b = await readJson(ctx.req); return json({ url: await authUrl(ctx, String(b.region || '')) }); },
+  // Zoho sends the person back here. It is reached without our session cookie, so the single-use state proves who started it.
+  'GET /api/zoho/callback': async (ctx) => {
+    const q = ctx.url.searchParams; let msg = 'ok';
+    try {
+      const m = await finishAuth(ctx, q.get('error') ? null : q.get('code'), q.get('state')); ctx.user = { id: m.user_id, full_name: m.user_name };
+      await ctx.db.batch([ctx.db.prepare("INSERT INTO accounting_integrations (id, provider, name, config_json, updated_at) VALUES ('main','zoho','Zoho Books','{\"since\":{},\"last_full\":{}}',?) ON CONFLICT(id) DO UPDATE SET provider = 'zoho', name = 'Zoho Books', config_json = CASE WHEN provider = 'zoho' THEN config_json ELSE excluded.config_json END, status = 'untested', last_error = NULL, updated_at = excluded.updated_at").bind(nowISO()), auditStmt(ctx, 'ربط حساب Zoho للقراءة فقط', { entity: 'accounting', label: 'Zoho Books', after: { scopes: SCOPES } })]);
+    } catch (e) { if (!e.status) console.error('zoho callback', e.message); msg = e.status ? e.message : 'تعذر إكمال الربط'; }
+    return new Response(null, { status: 302, headers: { location: `/#/accounting?${msg === 'ok' ? 'linked=1' : `error=${encodeURIComponent(msg)}`}`, 'cache-control': 'no-store' } });
   },
-  // Reads one page of each selected list and shows how it would be understood. Saves nothing.
-  'POST /api/accounting/test': async (ctx) => {
-    need(ctx, 'accounting.manage'); const it = await loadIntegration(ctx); if (!it) throw bad('احفظ الإعدادات أولاً'); if (!ctx.env.ACCOUNTING_API_KEY) throw bad('المفتاح ACCOUNTING_API_KEY غير مضاف في أسرار Cloudflare'); const out = {}; let ok = true;
-    for (const e of it.entities) { try { const { rows } = await fetchPage(ctx.env, it.config, e, 1); out[e] = { ok: true, count: rows.length, sample: rows[0] || null }; } catch (err) { ok = false; out[e] = { ok: false, error: err.message }; } }
-    await ctx.db.prepare("UPDATE accounting_integrations SET status = ?, last_error = ?, updated_at = ? WHERE id = 'main'").bind(ok ? 'connected' : 'error', ok ? null : Object.values(out).find((x) => !x.ok).error, nowISO()).run(); return json({ ok, results: out });
+  'GET /api/zoho/organizations': async (ctx) => { need(ctx, 'accounting.manage'); return json({ items: await organizations(await openReader(ctx, null, 2)) }); },
+  'PUT /api/zoho/organization': async (ctx) => {
+    need(ctx, 'accounting.manage'); const b = await readJson(ctx.req), it = await loadIntegration(ctx); if (!it) throw bad('اربط حساب Zoho أولاً'); const org = (await organizations(await openReader(ctx, null, 2))).find((o) => o.id === String(b.id)); if (!org) throw bad('المؤسسة غير موجودة في حسابك');
+    if (it.config.org && it.config.org.id !== org.id && await ctx.db.prepare('SELECT 1 FROM zoho_records LIMIT 1').first()) throw bad('توجد بيانات مستوردة من مؤسسة أخرى، ولا يمكن خلط مؤسستين'); await ctx.db.batch([setState(ctx, { org }), ctx.db.prepare("UPDATE accounting_integrations SET status = 'connected' WHERE id = 'main'"), auditStmt(ctx, 'اختيار مؤسسة Zoho', { entity: 'accounting', label: org.name })]); return json({ ok: true });
   },
-  'POST /api/accounting/sync': async (ctx) => { need(ctx, 'accounting.manage'); return json(await runSync(ctx, 'manual')); },
-  'POST /api/accounting/merge': async (ctx) => { need(ctx, 'accounting.manage'); const b = await readJson(ctx.req); await mergePair(ctx, b.kind === 'payment' ? 'payment' : 'invoice', String(b.app_id), String(b.acc_id)); return json({ ok: true }); },
+  'PUT /api/zoho/auto': async (ctx) => { need(ctx, 'accounting.manage'); const n = Number((await readJson(ctx.req)).minutes), it = await loadIntegration(ctx); if (!it?.config.org) throw bad('اربط حساب Zoho واختر المؤسسة أولاً'); if (![0, 5, 10, 15, 30, 60].includes(n)) throw bad('المدة غير صحيحة'); await ctx.db.batch([ctx.db.prepare("UPDATE accounting_integrations SET auto_minutes = ? WHERE id = 'main'").bind(n), auditStmt(ctx, 'المزامنة التلقائية من Zoho', { entity: 'accounting', before: { minutes: it.auto_minutes }, after: { minutes: n } })]); return json({ ok: true }); },
+  'POST /api/zoho/test': async (ctx) => { need(ctx, 'accounting.manage'); const it = await loadIntegration(ctx); if (!it) throw bad('اربط حساب Zoho أولاً'); const l = await organizations(await openReader(ctx, null, 2)), org = l.find((o) => o.id === it.config.org?.id); await ctx.db.prepare("UPDATE accounting_integrations SET status = 'connected', last_error = NULL WHERE id = 'main'").run(); return json({ ok: true, organization: org?.name || null, scopes: (await connection(ctx.env)).scopes }); },
+  'POST /api/zoho/preview': async (ctx) => { need(ctx, 'accounting.manage'); return json(await preview(ctx)); },
+  'POST /api/zoho/sync': async (ctx) => { need(ctx, 'accounting.manage'); const b = await readJson(ctx.req); return json(await runSync(ctx, { trigger: 'manual', lists: !b.resume, ...(Array.isArray(b.entities) && b.entities.length ? { entities: b.entities } : {}) })); },
+  'POST /api/zoho/retry': async (ctx) => { need(ctx, 'accounting.manage'); await retryFailed(ctx); return json(await runSync(ctx, { trigger: 'manual', lists: false })); },
+  'GET /api/zoho/log': async (ctx) => {
+    need(ctx, 'accounting.manage'); const q = ctx.url.searchParams, w = ['1=1'], a = []; const add = (s, ...x) => { w.push(s); a.push(...x); }; const size = 50, page = Math.max(1, Number(q.get('page')) || 1);
+    if (q.get('entity')) add('entity = ?', q.get('entity')); if (q.get('status')) add('status = ?', q.get('status')); if (dateOrNull(q.get('from'))) add('datetime(created_at) >= datetime(?, ?)', q.get('from'), `-${ctx.off} minutes`); if (dateOrNull(q.get('to'))) add("datetime(created_at) < datetime(?, '+1 day', ?)", q.get('to'), `-${ctx.off} minutes`); if (q.get('q')) { const l = `%${q.get('q').replace(/[%_]/g, '')}%`; add('(label LIKE ? OR zoho_id LIKE ? OR message LIKE ?)', l, l, l); }
+    const [r, n] = await ctx.db.batch([ctx.db.prepare(`SELECT * FROM sync_events WHERE ${w.join(' AND ')} ORDER BY created_at DESC, id LIMIT ? OFFSET ?`).bind(...a, size, (page - 1) * size), ctx.db.prepare(`SELECT COUNT(*) AS n FROM sync_events WHERE ${w.join(' AND ')}`).bind(...a)]); return json({ items: r.results, total: n.results[0].n, page, size });
+  },
+  'GET /api/zoho/review': async (ctx) => { need(ctx, 'accounting.manage'); return json(await reviewList(ctx)); },
+  'POST /api/zoho/link': async (ctx) => {
+    need(ctx, 'accounting.manage'); const b = await readJson(ctx.req); let id = null;
+    if (b.action === 'link') await linkSalon(ctx, b.salon_id, b.customer_id, !!b.same); else if (b.action === 'unlink') await unlinkSalon(ctx, b.salon_id); else if (b.action === 'create') id = await salonForCustomer(ctx, b.customer_id, b.branch ?? null); else if (b.action === 'main') await setMainSalon(ctx, b.salon_id); else if (b.action === 'invoice') await setInvoiceSalon(ctx, b.invoice_id, b.salon_id); else throw bad('إجراء غير معروف'); return json({ ok: true, id });
+  },
+  'POST /api/zoho/merge': async (ctx) => { need(ctx, 'accounting.manage'); const b = await readJson(ctx.req); await mergePair(ctx, b.kind === 'payment' ? 'payment' : 'invoice', String(b.app_id), String(b.acc_id)); return json({ ok: true }); },
+  // The address Zoho notifies. It is shown once; only its fingerprint is stored.
+  'POST /api/zoho/hook-address': async (ctx) => { need(ctx, 'accounting.manage'); if (!(await loadIntegration(ctx))) throw bad('اربط حساب Zoho أولاً'); const t = randomToken(32); await ctx.db.batch([setState(ctx, { hook_hash: await sha256hex(t) }), auditStmt(ctx, 'إنشاء رابط إشعارات Zoho', { entity: 'accounting' })]); return json({ url: `${ctx.url.origin}/api/zoho/hook/${t}` }); },
+  'POST /api/zoho/hook/:token': async (ctx) => { if (Number(ctx.req.headers.get('content-length') || 0) > 2e6) throw bad('حجم البيانات كبير'); return json(await receiveNotice(ctx, ctx.params.token, (await ctx.req.text()).slice(0, 2e6))); },
+  'POST /api/zoho/disconnect': async (ctx) => { need(ctx, 'accounting.manage'); await disconnect(ctx.env); await ctx.db.batch([ctx.db.prepare("UPDATE accounting_integrations SET auto_minutes = 0, status = 'untested' WHERE id = 'main'"), auditStmt(ctx, 'فصل حساب Zoho', { entity: 'accounting' })]); return json({ ok: true }); },
+  // Customers and companies as they are in Zoho, with their salons
+  'GET /api/customers': async (ctx) => {
+    need(ctx, 'salons.view_all'); const q = ctx.url.searchParams, w = ["c.status != 'deleted'"], a = [], size = 50, page = Math.max(1, Number(q.get('page')) || 1), money = ctx.perms.has('debts.view');
+    if (q.get('q')) { const l = `%${q.get('q').replace(/[%_]/g, '')}%`; w.push('(c.name LIKE ? OR c.company_name LIKE ? OR c.contact_name LIKE ? OR c.phone LIKE ? OR c.tax_no LIKE ?)'); a.push(l, l, l, l, l); } const LINKED = 'SELECT 1 FROM salons WHERE customer_id = c.id AND deleted_at IS NULL';
+    if (['business', 'individual'].includes(q.get('type'))) { w.push('c.type = ?'); a.push(q.get('type')); } if (q.get('type') === 'unlinked') w.push(`NOT EXISTS (${LINKED})`); if (q.get('type') === 'branches') w.push(`(${LINKED.replace('1', 'COUNT(*)')}) > 1`);
+    const [r, n] = await ctx.db.batch([ctx.db.prepare(`SELECT c.*, (SELECT json_group_array(json_object('id', id, 'name', name)) FROM salons WHERE customer_id = c.id AND deleted_at IS NULL) AS salons, (SELECT ROUND(SUM(i.total - i.paid),2) FROM invoices i JOIN salons s ON s.id = i.salon_id WHERE s.customer_id = c.id AND i.stage = 'invoice') AS open FROM customers c WHERE ${w.join(' AND ')} ORDER BY c.name_key LIMIT ? OFFSET ?`).bind(...a, size, (page - 1) * size), ctx.db.prepare(`SELECT COUNT(*) AS n FROM customers c WHERE ${w.join(' AND ')}`).bind(...a)]);
+    return json({ items: r.results.map(({ name_key, phone_key, branches_json, receivable, ...c }) => ({ ...c, salons: jsonParse(c.salons, []), open: money ? c.open || 0 : null })), total: n.results[0].n, page, size });
+  },
+  'GET /api/customers/:id': async (ctx) => {
+    need(ctx, 'salons.view_all'); const c = await ctx.db.prepare('SELECT * FROM customers WHERE id = ?').bind(ctx.params.id).first(); if (!c) throw notFound('العميل غير موجود'); const S = 'SELECT id FROM salons WHERE customer_id = ?1', can = (p) => ctx.perms.has(p);
+    const [sal, inv, pay] = await ctx.db.batch([ctx.db.prepare("SELECT s.id, s.name, s.city, s.district, s.customer_main, s.from_zoho, (SELECT ROUND(COALESCE(SUM(total - paid),0),2) FROM invoices WHERE salon_id = s.id AND stage = 'invoice') AS open FROM salons s WHERE s.customer_id = ?1 AND s.deleted_at IS NULL ORDER BY s.customer_main DESC, s.number").bind(c.id), ctx.db.prepare(`SELECT i.*, s.name AS salon_name FROM invoices i JOIN salons s ON s.id = i.salon_id WHERE i.salon_id IN (${S}) ORDER BY i.issued_on DESC, i.number DESC LIMIT 200`).bind(c.id), ctx.db.prepare(`SELECT p.*, s.name AS salon_name FROM payments p JOIN salons s ON s.id = p.salon_id WHERE p.voided = 0 AND p.salon_id IN (${S}) ORDER BY p.paid_on DESC, p.number DESC LIMIT 200`).bind(c.id)]);
+    const { name_key, phone_key, branches_json, receivable, ...x } = c; return json({ customer: x, branches: jsonParse(branches_json, []), receivable: can('debts.view') ? receivable : null, salons: sal.results.map((s) => ({ ...s, open: can('debts.view') ? s.open : null })), invoices: can('invoices.view') || can('sales.view') ? inv.results : [], payments: can('payments.view') ? pay.results : [] });
+  },
 };
 
-// ---------------- Scheduled jobs (every 30 minutes; one heavy job per run) ----------------
+// ---------------- Scheduled jobs (every 5 minutes; one heavy job per run) ----------------
 export async function runScheduled(env, nowMs = Date.now()) {
   const ctx = await createContext(new Request('https://cron.local/'), env, nowMs); const done = [];
   const once = async (key) => (await env.DB.prepare('INSERT OR IGNORE INTO notification_keys (key, created_at) VALUES (?,?)').bind(key, nowISO()).run()).meta.changes > 0;
-  const it = await loadIntegration(ctx);
-  if (it?.auto_minutes && env.ACCOUNTING_API_KEY && (it.config.cursor || !it.last_sync_at || nowMs - Date.parse(it.last_sync_at) >= it.auto_minutes * 60e3 - 60e3)) { try { const r = await runSync(ctx, 'auto'); done.push('sync:' + r.status); } catch (e) { console.error('sync', e.message); } return done; }
+  const it = await loadIntegration(ctx), last = Math.max(Date.parse(it?.last_sync_at || 0) || 0, Date.parse(it?.config.last_try || 0) || 0);
+  if (it?.auto_minutes && it.config.org && keysSet(env) && nowMs - last >= it.auto_minutes * 60e3 - 30e3) { try { const r = await runSync(ctx, { trigger: 'auto' }); done.push('sync:' + r.status); if (r.calls > 6) return done; } catch (e) { if (!e.status) console.error('sync', e.message); } }
   const hour = Number(ctx.time.slice(0, 2));
   if (hour >= 2 && await once(`backup:${ctx.today}`)) { try { if (await dailyBackup(env, ctx.today)) done.push('backup'); } catch (e) { console.error('backup', e.message); await env.DB.prepare('DELETE FROM notification_keys WHERE key = ?').bind(`backup:${ctx.today}`).run(); } await cleanupOrphans(ctx, 24).catch(() => {}); await env.DB.batch([env.DB.prepare('DELETE FROM notification_keys WHERE created_at < ?').bind(new Date(nowMs - 10 * 864e5).toISOString()), env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(nowISO()), env.DB.prepare('DELETE FROM notifications WHERE created_at < ?').bind(new Date(nowMs - 90 * 864e5).toISOString())]); return done; }
   // morning summary: one notification per alert type for each employee, a few employees per run

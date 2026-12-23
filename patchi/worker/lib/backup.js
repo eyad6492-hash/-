@@ -2,7 +2,7 @@
 // On top of it Cloudflare D1 keeps point-in-time history (Time Travel). Restoring: see README and scripts/restore.mjs.
 import { nowISO } from './util.js';
 
-const SKIP = new Set(['sessions', 'login_attempts', 'file_chunks', 'd1_migrations', 'notification_keys']);
+const SKIP = new Set(['sessions', 'login_attempts', 'file_chunks', 'd1_migrations', 'notification_keys', 'integration_secrets']);
 const KEEP_DAYS = 30;
 
 export async function dump(env) {

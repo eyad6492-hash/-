@@ -9,7 +9,7 @@ import { SALON_STATUS, CHANNELS, addDays, isMapsUrl, mapsPlaceName, nameKey, par
 function salonFields(b) {
   const p = {};
   if ('name' in b) { p.name = reqStr(b.name, 'اسم الصالون', 120); p.name_key = nameKey(p.name); }
-  for (const [k, n] of [['contact_name', 80], ['city', 60], ['district', 60], ['address', 300], ['notes', 2000]]) if (k in b) p[k] = str(b[k], n);
+  for (const [k, n] of [['contact_name', 80], ['company_name', 200], ['email', 120], ['tax_no', 40], ['city', 60], ['district', 60], ['address', 300], ['notes', 2000]]) if (k in b) p[k] = str(b[k], n);
   if ('phone' in b) { p.phone = str(b.phone, 30); p.phone_key = phoneKey(p.phone); if (p.phone && !p.phone_key) throw bad('رقم الجوال غير صحيح'); }
   if ('maps_url' in b) p.maps_url = url(b.maps_url);
   if ('lat' in b || 'lng' in b) {
@@ -31,7 +31,7 @@ async function assertUnique(ctx, p, b, id = '') {
 const LAST_VISIT = "(SELECT MAX(visit_on) FROM visits v WHERE v.salon_id = s.id AND v.status = 'done')";
 const LAST_BUY = "(SELECT MAX(issued_on) FROM invoices i WHERE i.salon_id = s.id AND i.stage = 'invoice')";
 const SALES = "(SELECT COALESCE(SUM(total),0) FROM invoices i WHERE i.salon_id = s.id AND i.stage = 'invoice')";
-const PAID = '(SELECT COALESCE(SUM(amount),0) FROM payments p WHERE p.salon_id = s.id AND p.voided = 0)';
+const PAID = "((SELECT COALESCE(SUM(amount),0) FROM payments p WHERE p.salon_id = s.id AND p.voided = 0) + (SELECT COALESCE(SUM(credits),0) FROM invoices i WHERE i.salon_id = s.id AND i.stage = 'invoice'))"; // with what Zoho settled by credit notes
 
 export function salonFilter(ctx, q) {
   const sc = salonScope(ctx, 's'); const where = [sc.sql], args = [...sc.args];
@@ -40,7 +40,7 @@ export function salonFilter(ctx, q) {
   if (text) {
     const key = nameKey(text), digits = (phoneKey(text) || text.replace(/\D/g, '')).replace(/^0/, '');
     const l = `%${text.replace(/[%_]/g, '')}%`;
-    const or = ['s.name LIKE ?', 's.contact_name LIKE ?', 's.city LIKE ?', 's.district LIKE ?', 's.assigned_to IN (SELECT id FROM users WHERE full_name LIKE ?)']; const a = [l, l, l, l, l];
+    const or = ['s.name LIKE ?', 's.company_name LIKE ?', 's.contact_name LIKE ?', 's.city LIKE ?', 's.district LIKE ?', 's.assigned_to IN (SELECT id FROM users WHERE full_name LIKE ?)']; const a = [l, l, l, l, l, l];
     if (key) { or.push('s.name_key LIKE ?'); a.push(`%${key}%`); }
     if (digits.length >= 3) { or.push('s.phone_key LIKE ?'); a.push(`%${digits}%`); }
     add(`(${or.join(' OR ')})`, ...a);
@@ -54,6 +54,8 @@ export function salonFilter(ctx, q) {
     case 'not_visited': add(`COALESCE(${LAST_VISIT}, '0') < ?`, addDays(ctx.today, -(q.get('days') ? days : ctx.settings.alert_no_visit_days))); break;
     case 'never_visited': add(`${LAST_VISIT} IS NULL`); break;
     case 'not_bought': add(`COALESCE(${LAST_BUY}, '0') < ?`, addDays(ctx.today, -(q.get('days') ? days : ctx.settings.alert_no_purchase_1))); break;
+    case 'zoho': add('s.customer_id IS NOT NULL'); break;
+    case 'not_zoho': add('s.customer_id IS NULL'); break;
     case 'no_location': add('s.lat IS NULL'); break;
     default:
   }
@@ -69,7 +71,7 @@ export const salonRoutes = {
     if (q.get('sort') === 'debt') need(ctx, 'debts.view'); if (q.get('sort') === 'sales') need(ctx, 'sales.view');
     const [rows, total] = await ctx.db.batch([
       ctx.db.prepare(`SELECT s.*, u.full_name AS employee, ${LAST_VISIT} AS last_visit, ${LAST_BUY} AS last_purchase, ${SALES} AS sales, ${PAID} AS paid
-        FROM (SELECT s.id, s.number, s.name, s.contact_name, s.phone, s.city, s.district, s.status, s.assigned_to, s.lat, s.lng, s.maps_url, s.name_key, s.created_at FROM salons s WHERE ${f.sql} ORDER BY ${order} LIMIT ? OFFSET ?) s
+        FROM (SELECT s.id, s.number, s.name, s.contact_name, s.phone, s.city, s.district, s.status, s.assigned_to, s.lat, s.lng, s.maps_url, s.name_key, s.created_at, s.company_name, s.customer_id FROM salons s WHERE ${f.sql} ORDER BY ${order} LIMIT ? OFFSET ?) s
         LEFT JOIN users u ON u.id = s.assigned_to ORDER BY ${order}`).bind(...f.args, size, (page - 1) * size),
       ctx.db.prepare(`SELECT COUNT(*) AS n FROM salons s WHERE ${f.sql}`).bind(...f.args),
     ]);
@@ -111,12 +113,12 @@ export const salonRoutes = {
       can('sales.view') ? db.prepare(`SELECT ii.name, ii.product_id, SUM(ii.quantity) AS quantity, ROUND(SUM(ii.line_total),2) AS amount, MAX(t.issued_on) AS last_on FROM invoice_items ii JOIN invoices t ON t.id = ii.invoice_id WHERE t.salon_id = ? AND t.stage = 'invoice' AND ${rs.sql} GROUP BY COALESCE(ii.product_id, ii.name) ORDER BY amount DESC`).bind(s.id, ...rs.args) : empty,
       db.prepare(`SELECT a.id, a.file_id, a.label, a.entity, a.entity_id, a.created_at, u.full_name AS employee, f.mime FROM attachments a JOIN files f ON f.id = a.file_id JOIN users u ON u.id = a.created_by WHERE a.salon_id = ? AND ${photoMine.sql} AND ${proofs} ORDER BY a.created_at DESC LIMIT 120`).bind(s.id, ...photoMine.args),
       db.prepare('SELECT f.*, u.full_name AS employee FROM salon_followups f JOIN users u ON u.id = f.user_id WHERE f.salon_id = ? ORDER BY f.created_at DESC LIMIT 200').bind(s.id),
-      db.prepare("SELECT (SELECT COALESCE(ROUND(SUM(total),2),0) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS sales, (SELECT COUNT(*) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS invoices, (SELECT COALESCE(ROUND(SUM(amount),2),0) FROM payments WHERE salon_id = ?1 AND voided = 0) AS collected, (SELECT MAX(paid_on) FROM payments WHERE salon_id = ?1 AND voided = 0) AS last_payment, (SELECT MAX(visit_on) FROM visits WHERE salon_id = ?1 AND status = 'done') AS last_visit, (SELECT MAX(issued_on) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS last_purchase, (SELECT COALESCE(ROUND(SUM(total-paid),2),0) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice' AND due_on < ?2) AS overdue").bind(s.id, ctx.today),
+      db.prepare("SELECT (SELECT COALESCE(ROUND(SUM(total),2),0) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS sales, (SELECT COUNT(*) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS invoices, (SELECT COALESCE(ROUND(SUM(amount),2),0) FROM payments WHERE salon_id = ?1 AND voided = 0) AS collected, (SELECT MAX(paid_on) FROM payments WHERE salon_id = ?1 AND voided = 0) AS last_payment, (SELECT MAX(visit_on) FROM visits WHERE salon_id = ?1 AND status = 'done') AS last_visit, (SELECT MAX(issued_on) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS last_purchase, (SELECT COALESCE(ROUND(SUM(total-paid),2),0) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice' AND due_on < ?2) AS overdue, (SELECT COALESCE(ROUND(SUM(credits),2),0) FROM invoices WHERE salon_id = ?1 AND stage = 'invoice') AS credits, (SELECT COALESCE(ROUND(SUM(amount),2),0) FROM payments WHERE salon_id = ?1 AND voided = 0 AND source != 'accounting') AS field_paid").bind(s.id, ctx.today),
     ]);
     const t = r[8].results[0];
-    const summary = { invoices: t.invoices, last_visit: t.last_visit, last_purchase: t.last_purchase, sales: can('sales.view') || can('invoices.view') ? t.sales : null, collected: can('payments.view') ? t.collected : null, last_payment: can('payments.view') ? t.last_payment : null, balance: can('debts.view') ? round2(t.sales - t.collected) : null, overdue: can('debts.view') ? t.overdue : null };
-    const { name_key, phone_key, ...salon } = s;
-    return json({ salon, employee: r[0].results[0] || null, contacts: r[1].results, invoices: r[2].results, payments: r[3].results, visits: r[4].results, products: r[5].results, photos: r[6].results, followups: r[7].results, summary });
+    const summary = { invoices: t.invoices, last_visit: t.last_visit, last_purchase: t.last_purchase, sales: can('sales.view') || can('invoices.view') ? t.sales : null, collected: can('payments.view') ? t.collected : null, last_payment: can('payments.view') ? t.last_payment : null, balance: can('debts.view') ? round2(t.sales - t.collected - t.credits) : null, not_in_zoho: s.customer_id && can('payments.view') ? t.field_paid : 0, overdue: can('debts.view') ? t.overdue : null };
+    const { name_key, phone_key, ...salon } = s; const cust = s.customer_id ? (await db.batch([db.prepare('SELECT id, name, company_name, type, status FROM customers WHERE id = ?').bind(s.customer_id), db.prepare('SELECT id, name, city FROM salons WHERE customer_id = ? AND id != ? AND deleted_at IS NULL').bind(s.customer_id, s.id)])) : null;
+    return json({ salon, customer: cust?.[0].results[0] ? { ...cust[0].results[0], branches: can('salons.view_all') ? cust[1].results : [] } : null, employee: r[0].results[0] || null, contacts: r[1].results, invoices: r[2].results, payments: r[3].results, visits: r[4].results, products: r[5].results, photos: r[6].results, followups: r[7].results, summary });
   },
   'PUT /api/salons/:id': async (ctx) => {
     need(ctx, 'salons.edit');
@@ -207,7 +209,7 @@ export const salonRoutes = {
 async function saveProduct(ctx, id) {
   need(ctx, 'products.manage');
   const b = await readJson(ctx.req); const p = {}; const old = id && await ctx.db.prepare('SELECT * FROM products WHERE id = ?').bind(id).first();
-  if (id && !old) throw notFound('المنتج غير موجود');
+  if (id && !old) throw notFound('المنتج غير موجود'); if (old?.external_id) for (const k of ['name', 'price', 'sku', 'description', 'active']) delete b[k]; // these come from Zoho
   if (!id || 'name' in b) { p.name = reqStr(b.name, 'اسم المنتج', 120); p.name_key = nameKey(p.name); }
   if (!id || 'price' in b) { p.price = round2(numOrNull(b.price) ?? 0); if (p.price < 0 || p.price > 1e6) throw bad('سعر البيع غير صحيح'); }
   if ('sku' in b) { p.sku = str(b.sku, 60); if (p.sku && await ctx.db.prepare('SELECT 1 FROM products WHERE sku = ? AND id != ?').bind(p.sku, id || '').first()) throw new HttpError(409, 'رمز المنتج مستخدم لمنتج آخر'); }

@@ -16,12 +16,12 @@ export const PERMISSIONS = Object.assign({}, ...PERMISSION_GROUPS.map((g) => g[1
 export const SALON_STATUS = { active: 'نشط', inactive: 'غير نشط', prospect: 'محتمل' };
 export const VISIT_TYPES = { sale: 'بيع', collection: 'تحصيل', delivery: 'تسليم', followup: 'متابعة', demo: 'عرض منتجات', intro: 'زيارة تعريفية', other: 'زيارة أخرى' };
 export const VISIT_STATUS = { planned: 'مخطط لها', done: 'تمت', missed: 'لم تتم', postponed: 'مؤجلة', unreachable: 'تعذر الوصول' };
-export const INVOICE_STATUS = { paid: 'مدفوعة', partial: 'مدفوعة جزئياً', unpaid: 'غير مدفوعة', overdue: 'متأخرة', order: 'طلب', void: 'ملغاة' };
+export const INVOICE_STATUS = { paid: 'مدفوعة', partial: 'مدفوعة جزئياً', unpaid: 'غير مدفوعة', overdue: 'متأخرة', order: 'طلب', draft: 'مسودة في Zoho', void: 'ملغاة' };
 export const PAY_METHODS = ['نقداً', 'تحويل بنكي', 'مدى / شبكة', 'STC Pay', 'شيك', 'أخرى'];
 export const PHOTO_LABELS = { visit: 'صورة الزيارة', delivery: 'المنتجات بعد التسليم', shelf: 'الرف أو العرض', document: 'مستند', proof: 'إثبات الدفع', salon: 'صورة الصالون' };
 export const CHANNELS = { call: 'اتصال', whatsapp: 'واتساب', note: 'ملاحظة', other: 'أخرى' };
 export const TARGET_METRICS = { sales: 'المبيعات', collections: 'التحصيل', visits: 'الزيارات', new_salons: 'الصوالين الجديدة', units: 'كمية منتج' };
-export const SOURCES = { app: 'الموقع', import: 'استيراد ملف', accounting: 'النظام المحاسبي' };
+export const SOURCES = { app: 'الموقع', import: 'استيراد ملف', accounting: 'Zoho' };
 
 export const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
@@ -73,7 +73,7 @@ export function priceSale(lines, discount = 0) {
   return { items, subtotal, discount: d, total: round2(subtotal - d) };
 }
 export function invoiceStatus(inv, today) {
-  if (inv.stage !== 'invoice') return inv.stage;
+  if (inv.stage !== 'invoice') return inv.stage === 'order' && inv.source === 'accounting' ? 'draft' : inv.stage;
   const rest = round2(inv.total - inv.paid);
   if (rest <= 0) return 'paid';
   if (inv.due_on && inv.due_on < today) return 'overdue';
@@ -82,10 +82,12 @@ export function invoiceStatus(inv, today) {
 /**
  * Spreads a salon's payments over its invoices. Payments tied to an invoice go there first; everything else
  * (and any excess) settles the oldest open invoices. What is left stays as credit for the salon.
+ * A Zoho payment carries its own split and is spread exactly like that. An invoice from Zoho is settled by Zoho
+ * payments only, so what is left on it is always the official figure.
  */
 export function allocatePayments(invoices, payments) {
   const inv = [...invoices].sort((a, b) => (a.issued_on < b.issued_on ? -1 : a.issued_on > b.issued_on ? 1 : a.number - b.number));
-  const rest = new Map(inv.map((i) => [i.id, Math.round(i.total * 100)]));
+  const rest = new Map(inv.map((i) => [i.id, Math.round(i.total * 100)])), official = new Set(inv.filter((i) => i.source === 'accounting').map((i) => i.id));
   const pays = [...payments].sort((a, b) => (a.paid_on < b.paid_on ? -1 : a.paid_on > b.paid_on ? 1 : a.number - b.number)).map((p) => ({ ...p, left: Math.round(p.amount * 100) }));
   const out = new Map();
   const give = (p, id) => {
@@ -93,8 +95,10 @@ export function allocatePayments(invoices, payments) {
     p.left -= x; rest.set(id, rest.get(id) - x);
     const k = p.id + '|' + id; out.set(k, { payment_id: p.id, invoice_id: id, amount: (out.get(k)?.amount || 0) + x });
   };
-  for (const p of pays) if (p.invoice_id && rest.has(p.invoice_id)) give(p, p.invoice_id);
-  for (const p of pays) for (const i of inv) { if (!p.left) break; give(p, i.id); }
+  for (const p of pays) for (const [id, amount] of p.split || []) { const all = p.left, x = Math.min(all, Math.round(amount * 100)); p.left = x; give(p, id); p.left += all - x; }
+  const local = pays.filter((p) => !p.split);
+  for (const p of local) if (p.invoice_id && rest.has(p.invoice_id) && !official.has(p.invoice_id)) give(p, p.invoice_id);
+  for (const p of local) for (const i of inv) { if (!p.left) break; if (!official.has(i.id)) give(p, i.id); }
   return { allocations: [...out.values()].map((a) => ({ ...a, amount: a.amount / 100 })), credit: pays.reduce((n, p) => n + p.left, 0) / 100 };
 }
 

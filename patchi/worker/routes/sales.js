@@ -36,7 +36,7 @@ async function photosOf(ctx, entity, id) {
   const all = ctx.perms.has('photos.view_others');
   return (await ctx.db.prepare(`SELECT a.id, a.file_id, a.label, a.created_at, f.mime, u.full_name AS employee FROM attachments a JOIN files f ON f.id = a.file_id JOIN users u ON u.id = a.created_by WHERE a.entity = ? AND a.entity_id = ? ${all ? '' : 'AND a.created_by = ?'} ORDER BY a.created_at`).bind(entity, id, ...(all ? [] : [ctx.user.id])).all()).results;
 }
-const locked = (r) => { if (r.source === 'accounting') throw new HttpError(423, 'هذا السجل من النظام المحاسبي، ويُعدّل هناك فقط', 'locked'); };
+const locked = (r) => { if (r.source === 'accounting') throw new HttpError(423, 'هذا السجل من Zoho، ويُعدّل هناك فقط', 'locked'); };
 
 const invoiceRoutes = {
   'GET /api/invoices': async (ctx) => {
@@ -59,13 +59,15 @@ const invoiceRoutes = {
   'GET /api/invoices/:id': async (ctx) => {
     needAny(ctx, 'invoices.view', 'sales.view');
     const inv = await loadRecord(ctx, 'invoices', ctx.params.id);
-    const [items, pays, hist, visit] = await ctx.db.batch([
+    const [items, pays, hist, visit, field] = await ctx.db.batch([
       ctx.db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ?').bind(inv.id),
       ctx.db.prepare('SELECT p.id, p.number, p.paid_on, p.method, p.reference, p.amount AS payment_total, a.amount, u.full_name AS employee FROM payment_allocations a JOIN payments p ON p.id = a.payment_id LEFT JOIN users u ON u.id = p.user_id WHERE a.invoice_id = ? ORDER BY p.paid_on, p.number').bind(inv.id),
       ctx.db.prepare("SELECT action, user_name, reason, created_at FROM audit_logs WHERE entity = 'invoice' AND entity_id = ? ORDER BY created_at").bind(inv.id),
       ctx.db.prepare('SELECT id, number, visit_on FROM visits WHERE id = ?').bind(inv.visit_id),
+      // collected in the field against this Zoho invoice, not yet entered in Zoho
+      ctx.db.prepare("SELECT id, number, paid_on, amount, method FROM payments WHERE invoice_id = ? AND source != 'accounting' AND voided = 0").bind(inv.source === 'accounting' ? inv.id : ''),
     ]);
-    return json({ invoice: inv, items: items.results, payments: ctx.perms.has('payments.view') ? pays.results : [], history: hist.results, visit: visit.results[0] || null, files: await photosOf(ctx, 'invoice', inv.id), company: { name: ctx.settings.company_name, phone: ctx.settings.company_phone, address: ctx.settings.company_address, tax_no: ctx.settings.company_tax_no } });
+    return json({ invoice: inv, items: items.results, payments: ctx.perms.has('payments.view') ? pays.results : [], field_payments: ctx.perms.has('payments.view') ? field.results : [], history: hist.results, visit: visit.results[0] || null, files: await photosOf(ctx, 'invoice', inv.id), company: { name: ctx.settings.company_name, phone: ctx.settings.company_phone, address: ctx.settings.company_address, tax_no: ctx.settings.company_tax_no } });
   },
   // New sale (or order), optionally with a payment taken on the spot
   'POST /api/sales': async (ctx) => {
@@ -104,7 +106,7 @@ const invoiceRoutes = {
     await rebuildAllocations(ctx, [inv.salon_id]); return json({ ok: true });
   },
   'POST /api/invoices/:id/confirm': async (ctx) => {
-    need(ctx, 'sales.create'); const inv = await loadRecord(ctx, 'invoices', ctx.params.id); if (inv.stage !== 'order') throw bad('هذه العملية ليست طلباً');
+    need(ctx, 'sales.create'); const inv = await loadRecord(ctx, 'invoices', ctx.params.id); locked(inv); if (inv.stage !== 'order') throw bad('هذه العملية ليست طلباً');
     const due = addDays(ctx.today, Number(ctx.settings.default_due_days) || 0);
     await ctx.db.batch([ctx.db.prepare("UPDATE invoices SET stage = 'invoice', issued_on = ?, due_on = ?, updated_at = ? WHERE id = ? AND stage = 'order'").bind(ctx.today, due, nowISO(), inv.id), auditStmt(ctx, 'تحويل طلب إلى بيع', { entity: 'invoice', entity_id: inv.id, label: `#${inv.number} ${inv.salon_name}` })]);
     await rebuildAllocations(ctx, [inv.salon_id]); return json({ ok: true });
@@ -135,8 +137,9 @@ const paymentRoutes = {
   },
   'GET /api/payments/:id': async (ctx) => {
     need(ctx, 'payments.view'); const p = await loadRecord(ctx, 'payments', ctx.params.id);
-    const { results } = await ctx.db.prepare('SELECT a.amount, i.id, i.number, i.total, i.paid FROM payment_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE a.payment_id = ? ORDER BY i.issued_on').bind(p.id).all();
-    return json({ payment: p, allocations: results, files: await photosOf(ctx, 'payment', p.id) });
+    const { results } = await ctx.db.prepare('SELECT a.amount, i.id, i.number, i.total, i.paid, i.source, i.external_number FROM payment_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE a.payment_id = ? ORDER BY i.issued_on').bind(p.id).all();
+    const target = p.source !== 'accounting' && p.invoice_id ? await ctx.db.prepare("SELECT external_number, number FROM invoices WHERE id = ? AND source = 'accounting'").bind(p.invoice_id).first() : null;
+    return json({ payment: p, pending_invoice: target ? target.external_number || `#${target.number}` : null, allocations: results, files: await photosOf(ctx, 'payment', p.id) });
   },
   'POST /api/payments': async (ctx) => {
     need(ctx, 'payments.create'); const b = await readJson(ctx.req);

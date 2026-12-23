@@ -11,7 +11,7 @@ import { statsRoutes } from './routes/stats.js';
 import { adminRoutes, runScheduled } from './routes/admin.js';
 import { serveStatic } from './static.js';
 
-const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout']);
+const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout', 'GET /api/zoho/callback', 'POST /api/zoho/hook/:token']);
 const ALLOW_MUST_CHANGE = new Set(['GET /api/auth/me', 'POST /api/auth/password', 'GET /api/notifications/unread']);
 
 const table = [];
@@ -39,11 +39,12 @@ function withHeaders(res) {
   return r;
 }
 
-async function handleApi(req, env) {
+async function handleApi(req, env, ectx) {
   const url = new URL(req.url);
   if (!env.DB) return json({ error: 'قاعدة البيانات غير مربوطة (D1 binding DB)' }, 500);
   // CSRF: state-changing requests must come from our own JS (custom header + same origin)
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
+  // Zoho's notices come from outside; the secret in their address is checked by the route itself.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !/^\/api\/zoho\/hook\/[\w-]+$/.test(url.pathname)) {
     if (req.headers.get('x-requested-with') !== 'patchi') return json({ error: 'طلب غير مسموح' }, 403);
     const origin = req.headers.get('origin');
     if (origin && origin !== url.origin) return json({ error: 'مصدر غير مسموح' }, 403);
@@ -54,6 +55,7 @@ async function handleApi(req, env) {
   // Test-only clock override (never enabled in production: requires the TEST_MODE var)
   const testNow = env.TEST_MODE === '1' ? Number(req.headers.get('x-test-now')) : NaN;
   const ctx = await createContext(req, env, Number.isFinite(testNow) && testNow > 0 ? testNow : Date.now());
+  ctx.wait = (p) => ectx.waitUntil(p);
   const m = url.pathname.match(route.re);
   route.names.forEach((n, i) => { ctx.params[n] = decodeURIComponent(m[i + 1]); });
   await loadSession(ctx);
@@ -61,14 +63,16 @@ async function handleApi(req, env) {
   return route.handler(ctx);
 }
 
-// Background jobs run from the cron trigger when the Cloudflare plan has room for one. Without it they run while the
-// site is in use: the first unread-count poll of each 10-minute slot starts them, after its own answer is sent.
-let lastSlot = 0;
-async function jobsOnUse(env, now) {
-  const slot = Math.floor(now / 600e3); if (slot === lastSlot) return; lastSlot = slot;
-  const { meta } = await env.DB.prepare('INSERT OR IGNORE INTO notification_keys (key, created_at) VALUES (?,?)').bind(`jobs:${slot}`, new Date().toISOString()).run();
-  if (meta.changes) await runScheduled(env, now);
+// Background jobs. The account has no free cron trigger left, so a small Durable Object keeps an alarm that rings every
+// 5 minutes, whether or not anyone has the site open. The first visitor after a deployment makes sure it is running.
+const EVERY = 5 * 60e3;
+export class Ticker {
+  constructor(state, env) { this.state = state; this.env = env; }
+  async fetch() { const at = await this.state.storage.getAlarm(); if (at === null || at < Date.now() - EVERY) await this.state.storage.setAlarm(Date.now() + 5000); return new Response('ok'); }
+  async alarm() { await this.state.storage.setAlarm(Date.now() + EVERY); try { await runScheduled(this.env); } catch (e) { console.error('jobs', e.message); } }
 }
+let checked = 0;
+async function keepTicking(env, now) { if (!env.TICKER || now - checked < EVERY) return; checked = now; await env.TICKER.get(env.TICKER.idFromName('main')).fetch('https://ticker/'); }
 
 export default {
   async scheduled(_event, env, ectx) {
@@ -78,8 +82,8 @@ export default {
     const url = new URL(req.url);
     try {
       if (url.pathname.startsWith('/api/')) {
-        const res = await handleApi(req, env);
-        if (url.pathname === '/api/notifications/unread' && res.ok && (env.TEST_MODE !== '1' || req.headers.get('x-test-jobs'))) ectx.waitUntil(jobsOnUse(env, (env.TEST_MODE === '1' && Number(req.headers.get('x-test-now'))) || Date.now()).catch((e) => console.error('jobs', e.message)));
+        const res = await handleApi(req, env, ectx);
+        if (url.pathname === '/api/notifications/unread' && res.ok && (env.TEST_MODE !== '1' || req.headers.get('x-test-jobs'))) ectx.waitUntil(keepTicking(env, Date.now()).catch((e) => console.error('ticker', e.message)));
         return withHeaders(res);
       }
       return withHeaders(serveStatic(req));

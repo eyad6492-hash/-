@@ -7,17 +7,17 @@ import { bulkInsert, nextNumber, auditStmt } from './context.js';
 export async function rebuildAllocations(ctx, salonIds) {
   const ids = JSON.stringify([...new Set(salonIds)]); const db = ctx.db;
   const [inv, pay] = await db.batch([
-    db.prepare("SELECT id, salon_id, number, issued_on, total FROM invoices WHERE stage = 'invoice' AND salon_id IN (SELECT value FROM json_each(?))").bind(ids),
-    db.prepare('SELECT id, salon_id, number, invoice_id, paid_on, amount FROM payments WHERE voided = 0 AND salon_id IN (SELECT value FROM json_each(?))').bind(ids),
+    db.prepare("SELECT id, salon_id, number, issued_on, total, source FROM invoices WHERE stage = 'invoice' AND salon_id IN (SELECT value FROM json_each(?))").bind(ids),
+    db.prepare('SELECT id, salon_id, number, invoice_id, paid_on, amount, external_split FROM payments WHERE voided = 0 AND salon_id IN (SELECT value FROM json_each(?))').bind(ids),
   ]);
   const by = {};
   for (const i of inv.results) (by[i.salon_id] ||= { i: [], p: [] }).i.push(i);
-  for (const p of pay.results) (by[p.salon_id] ||= { i: [], p: [] }).p.push(p);
+  for (const p of pay.results) (by[p.salon_id] ||= { i: [], p: [] }).p.push({ ...p, split: p.external_split ? JSON.parse(p.external_split) : null });
   const rows = Object.values(by).flatMap((x) => allocatePayments(x.i, x.p).allocations);
   await db.batch([
     db.prepare('DELETE FROM payment_allocations WHERE payment_id IN (SELECT id FROM payments WHERE salon_id IN (SELECT value FROM json_each(?)))').bind(ids),
     ...bulkInsert(db, 'payment_allocations', rows),
-    db.prepare('UPDATE invoices SET paid = COALESCE((SELECT ROUND(SUM(a.amount),2) FROM payment_allocations a WHERE a.invoice_id = invoices.id),0) WHERE salon_id IN (SELECT value FROM json_each(?))').bind(ids),
+    db.prepare('UPDATE invoices SET paid = ROUND(credits + COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.invoice_id = invoices.id),0),2) WHERE salon_id IN (SELECT value FROM json_each(?))').bind(ids),
   ]);
 }
 
@@ -91,7 +91,7 @@ export async function buildPayment(ctx, b, { salon, userId, visitId = null, date
 
 /** What each salon still owes (invoices − payments). Negative = credit. */
 export async function balances(ctx, ids) {
-  const { results } = await ctx.db.prepare(`SELECT s.value AS id, ROUND(COALESCE((SELECT SUM(total) FROM invoices WHERE salon_id = s.value AND stage = 'invoice'),0) - COALESCE((SELECT SUM(amount) FROM payments WHERE salon_id = s.value AND voided = 0),0),2) AS bal FROM json_each(?) s`).bind(JSON.stringify(ids)).all();
+  const { results } = await ctx.db.prepare(`SELECT s.value AS id, ROUND(COALESCE((SELECT SUM(total - credits) FROM invoices WHERE salon_id = s.value AND stage = 'invoice'),0) - COALESCE((SELECT SUM(amount) FROM payments WHERE salon_id = s.value AND voided = 0),0),2) AS bal FROM json_each(?) s`).bind(JSON.stringify(ids)).all();
   return Object.fromEntries(results.map((r) => [r.id, r.bal]));
 }
 export function pastOrToday(ctx, v, label = 'التاريخ') {

@@ -41,3 +41,8 @@ export async function verifyPassword(password, stored) {
   return timingSafeEqual(h, unb64(hash));
 }
 
+
+// ---------------- Encryption at rest (OAuth tokens) ----------------
+const aesKey = async (secret) => crypto.subtle.importKey('raw', await sha256(`patchi-hair-crm:tokens:${secret}`), 'AES-GCM', false, ['encrypt', 'decrypt']);
+export async function encryptText(text, secret) { const iv = crypto.getRandomValues(new Uint8Array(12)); return `${b64(iv)}.${b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(secret), enc.encode(text)))}`; }
+export async function decryptText(s, secret) { const [iv, data] = String(s).split('.'); return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await aesKey(secret), unb64(data))); }

@@ -11,7 +11,7 @@ export async function salonForm(s = null) {
   const staff = can('salons.view_all') ? await lookups.staff() : null, { cities } = await lookups.salons(); let pt = s?.lat != null ? { lat: s.lat, lng: s.lng } : null; const photos = photosField({ labels: ['salon'], title: 'صور الصالون', max: 6 }); let photoIds = null;
   return formSheet({
     title: s ? 'تعديل الصالون' : 'صالون جديد', submit: 'حفظ',
-    body: html`${field('اسم الصالون', inp('name', s?.name, { req: true }))}<div class="form-2">${field('اسم المسؤول', inp('contact_name', s?.contact_name))}${field('رقم الجوال', inp('phone', s?.phone, { type: 'tel', attrs: 'dir="ltr" autocomplete="off"' }))}${field('المدينة', html`${inp('city', s?.city, { attrs: 'list="cities"' })}<datalist id="cities">${cities.map((c) => html`<option value="${c}">`)}</datalist>`)}${field('الحي', inp('district', s?.district))}</div>${field('العنوان', inp('address', s?.address))}
+    body: html`${field('اسم الصالون', inp('name', s?.name, { req: true }))}<div class="form-2">${field('اسم المؤسسة', inp('company_name', s?.company_name))}${field('اسم المسؤول', inp('contact_name', s?.contact_name))}${field('رقم الجوال', inp('phone', s?.phone, { type: 'tel', attrs: 'dir="ltr" autocomplete="off"' }))}${field('المدينة', html`${inp('city', s?.city, { attrs: 'list="cities"' })}<datalist id="cities">${cities.map((c) => html`<option value="${c}">`)}</datalist>`)}${field('الحي', inp('district', s?.district))}</div>${field('العنوان', inp('address', s?.address))}<div class="form-2">${field('البريد الإلكتروني', inp('email', s?.email, { type: 'email', attrs: 'dir="ltr"' }))}${field('الرقم الضريبي', inp('tax_no', s?.tax_no, { attrs: 'dir="ltr" inputmode="numeric"' }))}</div>
       <div class="field"><span>الموقع</span><button type="button" class="pick" data-loc>${icon('mapPin')}<span class="grow" data-loct></span></button></div>${field('رابط Google Maps', inp('maps_url', s?.maps_url, { attrs: 'dir="ltr" inputmode="url"', ph: 'https://maps.app.goo.gl/...' }))}
       <div class="form-2">${staff ? field('الموظف المسؤول', sel('assigned_to', staff.filter((u) => u.active || u.id === s?.assigned_to).map((u) => ({ v: u.id, l: u.full_name })), s ? s.assigned_to : '', { empty: 'بدون' })) : ''}${field('الحالة', sel('status', SALON_STATUS, s?.status || 'active'))}${field('تاريخ التسجيل', inp('registered_on', s?.registered_on || state.today, { type: 'date' }))}</div>${field('ملاحظات', ta('notes', s?.notes))}${can('photos.upload') ? photos.markup : ''}`,
     onMount: (el, close, form) => {
@@ -25,7 +25,7 @@ export async function salonForm(s = null) {
     },
   });
 }
-const FILTERS = { '': 'الكل', debt: 'عليها مديونية', not_visited: 'لم تتم زيارتها', not_bought: 'لم تشترِ', no_location: 'بدون موقع' };
+const FILTERS = { '': 'الكل', debt: 'عليها مديونية', not_visited: 'لم تتم زيارتها', not_bought: 'لم تشترِ', no_location: 'بدون موقع', zoho: 'مرتبطة بـ Zoho', not_zoho: 'غير مرتبطة بـ Zoho' };
 export async function render(el, { query }) {
   const f = { q: query.q || '', filter: query.filter || '', city: query.city || '', user_id: query.user_id || '', status: '', sort: 'name' }; const { cities } = await lookups.salons(); const flt = Object.fromEntries(Object.entries(FILTERS).filter(([k]) => k !== 'debt' || can('debts.view')));
   mount(el, html`${pageHead('الصوالين', html`<span data-count></span>`, can('salons.create') ? html`<button class="btn primary" data-new>${icon('plus', 'sm')} صالون جديد</button>` : '')}
