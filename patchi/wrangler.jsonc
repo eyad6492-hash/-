@@ -1,0 +1,23 @@
+{
+  // Patchi Hair CRM — Cloudflare Workers config.
+  // This is a separate Worker, database and bucket from the old "mr-vibe-salon" system, which is left untouched.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "patchi-hair-crm",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  // Static files are bundled into the Worker by scripts/embed-assets.mjs (npm run build)
+  "rules": [{ "type": "Data", "globs": ["**/*.bin"], "fallthrough": true }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "patchi-hair-crm-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  // Private storage: visit photos, payment proofs, documents, daily backups. Served only through /api/files/:id.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "patchi-hair-crm-files" }],
+  "observability": { "enabled": true },
+  // Every 30 minutes: accounting sync when due, alerts and a backup once a day
+  "triggers": { "crons": ["*/30 * * * *"] }
+  // Secrets (never commit): npx wrangler secret put <NAME>
+  //   SETUP_TOKEN            required once, to create the first admin
+  //   ACCOUNTING_API_KEY     optional, accounting system read-only key
+  //   GOOGLE_MAPS_API_KEY    optional, road distances/times from Google Routes API
+  //   ORS_API_KEY            optional alternative, OpenRouteService
+}
