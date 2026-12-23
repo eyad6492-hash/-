@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Mr. Vibe Salon",
-  "short_name": "Mr. Vibe",
-  "description": "نظام إدارة صالون مستر فايب — الحضور والانصراف، الفواتير، المستحقات والتقارير",
+  "name": "Patchi Hair",
+  "short_name": "Patchi Hair",
+  "description": "إدارة الصوالين والمبيعات والتحصيلات والزيارات",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "/#/",
@@ -20,7 +20,7 @@
     { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "تسجيل فاتورة", "url": "/#/me/invoices?new=1", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] },
-    { "name": "الحضور والانصراف", "url": "/#/me", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] }
+    { "name": "زيارة جديدة", "url": "/#/visits/new", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] },
+    { "name": "مساراتي", "url": "/#/routes", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] }
   ]
 }

@@ -1,4 +1,5 @@
 import { ICONS } from './icons.js';
+import { INVOICE_STATUS, PHOTO_LABELS, invoiceStatus } from './shared.js';
 
 // ---------- Safe HTML templating (all interpolations escaped unless raw()) ----------
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -49,7 +50,7 @@ export const clock = (s) => (s ? dfClock.format(new Date(s)) : '—');
 export const dayLabel = (s) => (s ? dfWd.format(toD(s)) : '—');
 export function relDays(d) {
   if (d === null || d === undefined) return '';
-  if (d === 0) return 'اليوم'; if (d === 1) return 'غدًا'; if (d === -1) return 'أمس';
+  if (d === 0) return 'اليوم'; if (d === 1) return 'غداً'; if (d === -1) return 'أمس';
   return d > 0 ? `بعد ${d} يوم` : `منذ ${-d} يوم`;
 }
 
@@ -60,6 +61,7 @@ export function toast(msg, type = 'ok') {
   const t = document.createElement('div');
   t.className = `toast ${type}`;
   t.innerHTML = String(html`${icon(type === 'ok' ? 'checkCircle' : 'alert')}<span>${msg}</span>`);
+  while (box.children.length > 1) box.firstChild.remove();
   box.appendChild(t);
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(() => t.remove(), 300); }, type === 'err' ? 4200 : 2600);
 }
@@ -175,28 +177,14 @@ export async function copyText(text, msg = 'تم النسخ') {
 
 export function debounce(fn, ms = 250) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
-export function readImageAsDataURL(file, max = 256) {
-  return new Promise((resolve, reject) => {
-    const img = new Image(); const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const s = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.85));
-    };
-    img.onerror = () => reject(new Error('صورة غير صالحة'));
-    img.src = url;
-  });
-}
-
 export function downloadBlob(blob, filename) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
-// ---------- Salon-specific helpers ----------
+// ---------- Shared pieces ----------
 export function avatar(u, cls = '') {
-  const name = (u?.full_name || '?').trim();
+  const name = (u?.full_name || u?.employee || '?').trim();
   if (u?.photo_file_id) return html`<span class="av ${cls}"><img src="/api/files/${u.photo_file_id}" alt="" loading="lazy"></span>`;
   return html`<span class="av ${cls}">${[...name][0] || '?'}</span>`;
 }
@@ -206,13 +194,36 @@ export function lightbox(src) {
 }
 document.addEventListener('click', (e) => { const im = e.target.closest?.('img[data-zoom]'); if (im) lightbox(im.dataset.zoom || im.src); });
 
-const BADGE = {
-  registered: ['blue', 'مسجلة'], under_review: ['amber', 'قيد المراجعة'], approved: ['green', 'معتمدة'], rejected: ['red', 'مرفوضة'], needs_edit: ['violet', 'تحتاج تعديل'],
-  pending: ['amber', 'بانتظار القرار'], cancelled: ['', 'ملغاة'],
-  present: ['green', 'حاضر'], late: ['amber', 'متأخر'], absent: ['red', 'غائب'], leave: ['blue', 'إجازة'], off: ['', 'راحة'], upcoming: ['', 'لم يبدأ دوامه'],
-  open: ['green pulse', 'داخل الدوام'], extra: ['violet', 'عمل إضافي'], waiting: ['red', 'لم يسجل حضوراً'], unscheduled: ['', 'بدون جدول'],
-  draft: ['', 'مسودة'], issued: ['amber', 'محفوظ – لم يُرسل'], sent: ['green', 'مُرسل'], closed: ['gold', 'مغلق'], reopened: ['amber', 'أعيد فتحه'],
-};
-export const badge = (k, text) => { const b = BADGE[k] || ['', k]; return html`<span class="badge ${b[0]}">${text || b[1]}</span>`; };
-export const statusText = (k) => (BADGE[k] || ['', k])[1];
+const TONE = { paid: 'green', partial: 'amber', unpaid: '', overdue: 'red', order: 'blue', void: '', done: 'green', planned: 'blue', missed: 'red', postponed: 'amber', unreachable: 'red', active: 'green', inactive: '', prospect: 'gold', ok: 'green', error: 'red', running: 'blue' };
+export const badge = (key, text) => html`<span class="badge ${TONE[key] ?? key}">${text}</span>`;
+export const invBadge = (inv, today) => { const k = invoiceStatus(inv, today); return badge(k, INVOICE_STATUS[k]); };
+export const kpi = (label, value, { sub = '', href, dark, id } = {}) => { const inner = html`<div class="lbl">${label}</div><div class="val" ${id ? raw(`data-k="${id}"`) : ''}>${value}</div>${sub ? html`<div class="sub">${sub}</div>` : ''}`; return href ? html`<a class="kpi ${dark ? 'dark' : ''}" href="${href}">${inner}</a>` : html`<div class="kpi ${dark ? 'dark' : ''}">${inner}</div>`; };
+/** Change against a previous value; empty when there is nothing to compare with. */
+export function delta(now, prev, label = '') { if (!prev) return ''; const p = Math.round(((now - prev) / prev) * 100); return html`<span class="${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</span> ${label}`; }
+export const progress = (pct) => html`<div class="bar" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><i class="${pct >= 100 ? 'done' : ''}" style="width:${Math.min(100, Math.max(0, pct))}%"></i></div>`;
+export const kv = (rows) => html`<div class="kv">${rows.filter((r) => r && r[1] !== null && r[1] !== undefined && r[1] !== false && r[1] !== '').map(([k, v]) => html`<div><span>${k}</span><b>${v}</b></div>`)}</div>`;
+export const pageHead = (title, sub, actions = '') => html`<div class="page-head"><div><h2>${title}</h2>${sub ? html`<p>${sub}</p>` : ''}</div>${actions ? html`<div class="actions">${actions}</div>` : ''}</div>`;
+export const back = (href, label) => html`<a class="back" href="${href}">${icon('arrowR', 'sm')} ${label}</a>`;
+export const table = (heads, rows) => html`<div class="tw"><table class="tbl"><thead><tr>${heads.map((h) => html`<th class="${h.n ? 'n' : ''}">${h.l ?? h}</th>`)}</tr></thead><tbody>${rows.map((r) => html`<tr>${r.map((c, i) => html`<td class="${heads[i].n ? 'n' : ''}">${c}</td>`)}</tr>`)}</tbody></table></div>`;
+export const photoGrid = (list) => html`<div class="photos">${list.map((p) => html`<figure>${p.mime === 'application/pdf' ? html`<a class="doc" href="/api/files/${p.file_id}" target="_blank" rel="noopener">${icon('file', 'xl')}</a>` : html`<img src="/api/files/${p.file_id}" data-zoom="/api/files/${p.file_id}" alt="${PHOTO_LABELS[p.label] || ''}" loading="lazy">`}<figcaption>${PHOTO_LABELS[p.label] || ''}<br>${p.employee || ''}${p.created_at ? html`، ${dateTime(p.created_at)}` : ''}</figcaption></figure>`)}</div>`;
+/** Chips that change one value. onPick(value) */
+export const chips = (name, options, value) => html`<div class="chips" data-chips="${name}">${Object.entries(options).map(([v, l]) => html`<button type="button" class="chip ${String(value ?? '') === v ? 'active' : ''}" data-v="${v}">${l}</button>`)}</div>`;
+export function bindChips(rootEl, name, onPick) {
+  const box = rootEl.querySelector(`[data-chips="${name}"]`);
+  box?.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b) return; $$('.chip', box).forEach((c) => c.classList.toggle('active', c === b)); onPick(b.dataset.v); });
+}
+/** Loads page after page into a list: load(page) → {items, total, size}; row(item) → html */
+export async function pagedList(el, load, row, emptyHtml, cls = '') {
+  let page = 1, shown = 0; el.innerHTML = String(skeleton(3));
+  const more = async () => {
+    const r = await load(page); if (page === 1) el.innerHTML = r.items.length ? `<div class="list ${cls}"></div><div data-more style="margin-top:12px"></div>` : String(emptyHtml);
+    if (!r.items.length) return r; $('.list', el).insertAdjacentHTML('beforeend', r.items.map((x) => String(row(x))).join('')); shown += r.items.length;
+    const m = $('[data-more]', el); m.innerHTML = shown < r.total ? `<button class="btn block">عرض المزيد (${shown} من ${r.total})</button>` : '';
+    m.firstElementChild?.addEventListener('click', async (e) => { e.target.disabled = true; page++; try { await more(); } catch (err) { page--; e.target.disabled = false; toast(err.message, 'err'); } }); return r;
+  };
+  return more();
+}
+export const newKey = () => crypto.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
+/** Runs a save once at a time and shows errors as a toast. */
+export async function busy(btn, fn) { if (btn.disabled) return undefined; btn.disabled = true; try { return await fn(); } catch (e) { toast(e.message || 'حدث خطأ', 'err'); return undefined; } finally { btn.disabled = false; } }
 export function skeleton(n = 4) { return raw('<div class="skel"></div>'.repeat(n)); }

@@ -22,7 +22,9 @@ export async function elementToPdf(el, filename, { title = '' } = {}) {
   const scale = 2;
   // safe break points (px, relative to el): bottoms of rows/blocks
   const top0 = el.getBoundingClientRect().top;
-  const breaks = [...el.querySelectorAll('tr, .no-break, h2, figure, .box, .page > *')].map((n) => Math.round((n.getBoundingClientRect().bottom - top0) * scale));
+  // a heading or a table head never ends a page: the page is cut above the heading instead
+  const at = (y) => Math.round((y - top0) * scale);
+  const breaks = [...[...el.querySelectorAll('tbody tr, .no-break, figure, .box, .page > *:not(h2)')].map((n) => at(n.getBoundingClientRect().bottom)), ...[...el.querySelectorAll('h2')].map((n) => at(n.getBoundingClientRect().top))];
   const forced = [...el.querySelectorAll('.page-break')].map((n) => Math.round((n.getBoundingClientRect().top - top0) * scale));
   const canvas = await window.html2canvas(el, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false, windowWidth: el.scrollWidth });
   const { jsPDF } = window.jspdf;
@@ -50,10 +52,10 @@ export async function elementToPdf(el, filename, { title = '' } = {}) {
     pdf.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, pageW, h / pxPerMm);
     pdf.setFontSize(8); pdf.setTextColor(130, 118, 100);
     pdf.text(`${i + 1} / ${cuts.length}`, pageW / 2, pageH - 4, { align: 'center' });
-    pdf.text('Mr. Vibe Salon', pageW - 10, pageH - 4, { align: 'right' });
+    pdf.text('Patchi Hair', pageW - 10, pageH - 4, { align: 'right' });
     if (title) pdf.text(title, 10, pageH - 4);
   });
-  pdf.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Mr. Vibe Salon' });
+  pdf.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Patchi Hair' });
   return new File([pdf.output('blob')], filename, { type: 'application/pdf' });
 }
 

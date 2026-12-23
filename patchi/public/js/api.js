@@ -9,11 +9,11 @@ async function send(method, path, { body, bytes, type } = {}) {
   try {
     res = await fetch(path, {
       method, credentials: 'same-origin', cache: 'no-store',
-      headers: { 'x-requested-with': 'mvs', ...(bytes ? { 'content-type': type || 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      headers: { 'x-requested-with': 'patchi', ...(bytes ? { 'content-type': type || 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: bytes || (body !== undefined ? JSON.stringify(body) : undefined),
     });
   } catch {
-    throw new ApiError(0, 'تعذر الاتصال بالخادم — تحقق من الإنترنت');
+    throw new ApiError(0, 'تعذر الاتصال بالخادم، تحقق من الإنترنت');
   }
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json().catch(() => ({})) : await res.text();
@@ -24,9 +24,11 @@ async function send(method, path, { body, bytes, type } = {}) {
   return data;
 }
 export const get = (p) => send('GET', p);
-export const post = (p, b = {}) => send('POST', p, { body: b });
-export const put = (p, b = {}) => send('PUT', p, { body: b });
-export const del = (p) => send('DELETE', p);
+// every write clears the short-lived lists used by the pickers
+const write = (m, p, b) => send(m, p, { body: b }).then((r) => { cache.clear(); return r; });
+export const post = (p, b = {}) => write('POST', p, b);
+export const put = (p, b = {}) => write('PUT', p, b);
+export const del = (p) => write('DELETE', p);
 /** Upload a Blob/File to private storage; returns {id, mime, size}. */
 export const upload = (kind, blob, extra = '') => send('POST', `/api/files?kind=${kind}${extra}`, { bytes: blob, type: blob.type });
 export const qs = (o) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') p.set(k, v); const s = p.toString(); return s ? '?' + s : ''; };
@@ -39,4 +41,8 @@ export async function cached(key, loader, ttl = 30000) {
 }
 export function invalidate(prefix = '') { for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k); }
 export function clearAll() { cache.clear(); }
-export const lookups = { staff: () => cached('staff', () => get('/api/employees/lite').then((r) => r.items)) };
+export const lookups = {
+  staff: () => cached('staff', () => get('/api/employees/lite').then((r) => r.items)),
+  salons: () => cached('salons', () => get('/api/salons/lite')),
+  products: () => cached('products', () => get('/api/products').then((r) => r.items)),
+};

@@ -1,11 +1,11 @@
 // Service worker: caches the static app shell only. API responses (financial data, images, reports)
 // are NEVER cached, so nothing from a previous user is available after logout.
-const VERSION = 'mvs-v1.0.0';
+const VERSION = 'patchi-v2.0.0';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/favicon.png',
-  '/js/app.js', '/js/ui.js', '/js/api.js', '/js/icons.js', '/js/shared.js', '/js/media.js',
+  '/js/app.js', '/js/ui.js', '/js/api.js', '/js/icons.js', '/js/shared.js', '/js/media.js', '/js/charts.js',
   '/img/logo.jpg', '/icons/icon-96.png', '/icons/icon-192.png', '/icons/icon-512.png',
-  '/fonts/tajawal-arabic-400-normal.woff2', '/fonts/tajawal-arabic-500-normal.woff2', '/fonts/tajawal-arabic-700-normal.woff2', '/fonts/tajawal-arabic-800-normal.woff2',
+  '/fonts/plex-sans-arabic-arabic-400-normal.woff2', '/fonts/plex-sans-arabic-arabic-500-normal.woff2', '/fonts/plex-sans-arabic-arabic-600-normal.woff2', '/fonts/plex-sans-arabic-arabic-700-normal.woff2',
 ];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL))); });
 self.addEventListener('message', (e) => { if (e.data === 'skipWaiting') self.skipWaiting(); });

@@ -50,7 +50,7 @@ const invoiceRoutes = {
     if (q.get('q')) { const l = `%${q.get('q').replace(/[%_#]/g, '')}%`; add('(CAST(t.number AS TEXT) LIKE ? OR t.external_number LIKE ? OR s.name LIKE ? OR s.phone LIKE ?)', l, l, l, l); }
     const w = f.where.join(' AND ');
     const [rows, sum] = await ctx.db.batch([
-      ctx.db.prepare(`SELECT t.*, s.name AS salon_name, s.city, u.full_name AS employee, (SELECT GROUP_CONCAT(name || ' × ' || quantity, '، ') FROM invoice_items WHERE invoice_id = t.id) AS items_text FROM invoices t ${JOINS} WHERE ${w} ORDER BY t.issued_on DESC, t.number DESC LIMIT ? OFFSET ?`).bind(...f.args, ...f.limit),
+      ctx.db.prepare(`SELECT t.*, s.name AS salon_name, s.city, u.full_name AS employee, (SELECT GROUP_CONCAT(name || ' × ' || printf('%g', quantity), '، ') FROM invoice_items WHERE invoice_id = t.id) AS items_text FROM invoices t ${JOINS} WHERE ${w} ORDER BY t.issued_on DESC, t.number DESC LIMIT ? OFFSET ?`).bind(...f.args, ...f.limit),
       ctx.db.prepare(`SELECT COUNT(*) AS n, COALESCE(ROUND(SUM(t.total),2),0) AS total, COALESCE(ROUND(SUM(t.paid),2),0) AS paid FROM invoices t ${JOINS} WHERE ${w}`).bind(...f.args),
     ]);
     const s = sum.results[0];

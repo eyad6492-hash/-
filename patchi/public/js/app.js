@@ -1,170 +1,80 @@
-import { html, raw, icon, $, $$, mount, toast, sheet, setCurrency, avatar, esc } from './ui.js';
+import { html, icon, $, $$, mount, toast, sheet, setCurrency, avatar } from './ui.js';
 import { get, post, setUnauthorizedHandler, clearAll } from './api.js';
-import { ROLES } from './shared.js';
 
-export const state = { user: null, perms: new Set(), salon: {}, today: null, unread: 0, installEvt: null };
+export const state = { user: null, perms: new Set(), company: {}, today: null, unread: 0, installEvt: null };
 export const can = (p) => state.perms.has(p);
 export const canAny = (...p) => p.some((x) => state.perms.has(x));
-export const isManager = () => state.user && state.user.role !== 'barber';
-export const worksShifts = () => !!state.user?.works_shifts;
-
+const isManager = () => can('dashboard.view');
+const APP = 'Patchi Hair';
 const root = $('#app');
 
-// ---------------- Routing ----------------
-const R = (p, load, opts = {}) => ({ p, load, ...opts });
-const ROUTES = [
-  R('/me', () => import('./pages/me.js'), { self: true }),
-  R('/me/invoices', () => import('./pages/my-invoices.js'), { self: true }),
-  R('/me/dues', () => import('./pages/my-dues.js')),
-  R('/me/attendance', () => import('./pages/my-attendance.js')),
-  R('/me/leaves', () => import('./pages/my-leaves.js')),
-  R('/me/reports', () => import('./pages/my-reports.js')),
-  R('/me/reports/:id', () => import('./pages/report-view.js')),
-  R('/invoices/:id', () => import('./pages/invoice.js')),
-  R('/notifications', () => import('./pages/notifications.js')),
-  R('/install', () => import('./pages/install.js')),
-  R('/account', () => import('./pages/account.js')),
-  R('/dashboard', () => import('./pages/dashboard.js'), { perm: ['dashboard.view'] }),
-  R('/employees', () => import('./pages/employees.js'), { perm: ['employees.view', 'employees.manage'] }),
-  R('/employees/:id', () => import('./pages/employee.js'), { perm: ['employees.view', 'employees.manage'] }),
-  R('/attendance', () => import('./pages/attendance.js'), { perm: ['attendance.view'] }),
-  R('/invoices', () => import('./pages/invoices.js'), { perm: ['invoices.view', 'invoices.review'] }),
-  R('/dues', () => import('./pages/dues.js'), { perm: ['payments.view'] }),
-  R('/dues/:id', () => import('./pages/dues-employee.js'), { perm: ['payments.view'] }),
-  R('/reports', () => import('./pages/reports.js'), { perm: ['reports.view'] }),
-  R('/emp-reports', () => import('./pages/emp-reports.js'), { perm: ['employee_reports.manage'] }),
-  R('/emp-reports/:id', () => import('./pages/report-view.js'), { perm: ['employee_reports.manage'] }),
-  R('/leaves', () => import('./pages/leaves.js'), { perm: ['leaves.manage'] }),
-  R('/closures', () => import('./pages/closures.js'), { perm: ['closures.manage', 'closures.override'] }),
-  R('/audit', () => import('./pages/audit.js'), { perm: ['audit.view'] }),
-  R('/settings', () => import('./pages/settings.js'), { perm: ['settings.manage'] }),
-  R('/catalog', () => import('./pages/catalog.js'), { perm: ['catalog.manage'] }),
-].map((r) => {
-  const names = [];
-  const re = new RegExp('^' + r.p.replace(/:[a-z]+/g, (m) => { names.push(m.slice(1)); return '([^/]+)'; }) + '$');
-  return { ...r, re, names, static: !names.length };
-}).sort((a, b) => Number(b.static) - Number(a.static));
+// ---------------- Pages: path, module, permissions (any of), title ----------------
+const SALONS = ['salons.view_all', 'salons.view_own'], VISITS = ['visits.view', 'visits.create'], ROUTES_P = ['routes.view', 'routes.manage'];
+const PAGES = [
+  ['/home', 'home', null, 'الرئيسية'], ['/my-day', 'my-day', null, 'يومي'],
+  ['/salons', 'salons', SALONS, 'الصوالين'], ['/salons/:id', 'salon', SALONS, 'ملف الصالون'],
+  ['/invoices', 'invoices', ['sales.view', 'invoices.view'], 'المبيعات والفواتير'], ['/invoices/:id', 'invoice', ['sales.view', 'invoices.view'], 'الفاتورة'], ['/sales/new', 'sale-new', ['sales.create'], 'عملية بيع'],
+  ['/payments', 'payments', ['payments.view'], 'التحصيلات'], ['/payments/new', 'payment-new', ['payments.create'], 'تسجيل تحصيل'],
+  ['/visits', 'visits', VISITS, 'الزيارات'], ['/visits/new', 'visit-new', ['visits.create'], 'زيارة جديدة'], ['/visits/:id', 'visit', VISITS, 'الزيارة'],
+  ['/routes', 'routes', ROUTES_P, 'المسارات'], ['/routes/new', 'route-edit', ROUTES_P, 'مسار جديد'], ['/routes/:id', 'route', ROUTES_P, 'خطة الزيارات'], ['/routes/:id/edit', 'route-edit', ROUTES_P, 'تعديل المسار'],
+  ['/targets', 'targets', null, 'الأهداف'], ['/performance', 'performance', null, 'الأداء'], ['/reports', 'reports', ['reports.view'], 'التقارير'], ['/alerts', 'alerts', null, 'التنبيهات'],
+  ['/products', 'products', null, 'المنتجات'], ['/employees', 'employees', ['employees.view', 'employees.manage', 'employees.create', 'employees.permissions'], 'الموظفون'], ['/employees/:id', 'employee', null, 'ملف الموظف'], ['/roles', 'roles', ['employees.permissions'], 'الأدوار والصلاحيات'],
+  ['/accounting', 'accounting', ['accounting.manage'], 'النظام المحاسبي'], ['/import', 'import', ['import.manage'], 'استيراد البيانات'], ['/audit', 'audit', ['audit.view'], 'سجل النشاطات'], ['/settings', 'settings', ['settings.manage'], 'الإعدادات'],
+  ['/notifications', 'notifications', null, 'الإشعارات'], ['/account', 'account', null, 'حسابي'],
+].map(([p, mod, perm, title]) => { const names = []; const re = new RegExp('^' + p.replace(/:[a-z]+/g, (m) => { names.push(m.slice(1)); return '([^/]+)'; }) + '$'); return { p, mod, perm, title, re, names }; }).sort((a, b) => a.names.length - b.names.length);
 
-export function parseHash() {
-  const h = location.hash.replace(/^#/, '') || '/';
-  const [path, q] = h.split('?');
-  return { path: path || '/', query: Object.fromEntries(new URLSearchParams(q || '')) };
-}
-export function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+export function parseHash() { const [path, q] = (location.hash.replace(/^#/, '') || '/').split('?'); return { path: path || '/', query: Object.fromEntries(new URLSearchParams(q || '')) }; }
+export function go(hash, { replace = false } = {}) { if (location.hash === hash) render(); else if (replace) location.replace(hash); else location.hash = hash; }
 export const refresh = () => render();
 
-// ---------------- Menu ----------------
-function menu() {
-  const items = [];
-  if (can('dashboard.view')) items.push({ href: '#/dashboard', label: 'لوحة التحكم', ic: 'grid' });
-  if (worksShifts()) {
-    items.push({ sec: isManager() ? 'حسابي كحلاق' : null, href: '#/me', label: 'الرئيسية', ic: 'home' });
-    items.push({ href: '#/me/invoices', label: 'فواتيري', ic: 'receipt' });
-    items.push({ href: '#/me/dues', label: 'مستحقاتي', ic: 'wallet' });
-    items.push({ href: '#/me/attendance', label: 'سجل حضوري', ic: 'clock' });
-  }
-  if (worksShifts() || !isManager()) {
-    items.push({ href: '#/me/leaves', label: 'إجازاتي', ic: 'palm' });
-    items.push({ href: '#/me/reports', label: 'تقاريري', ic: 'fileCheck' });
-  }
-  const adm = [
-    { href: '#/employees', label: 'الموظفون', ic: 'users', perm: ['employees.view', 'employees.manage'] },
-    { href: '#/attendance', label: 'الحضور والانصراف', ic: 'mapPin', perm: ['attendance.view'] },
-    { href: '#/invoices', label: 'مراجعة الفواتير', ic: 'receipt', perm: ['invoices.view', 'invoices.review'] },
-    { href: '#/catalog', label: 'الخدمات والمنتجات والعمولات', ic: 'tag', perm: ['catalog.manage'] },
-    { href: '#/dues', label: 'المستحقات والدفعات', ic: 'banknote', perm: ['payments.view'] },
-    { href: '#/reports', label: 'التقارير العامة', ic: 'chart', perm: ['reports.view'] },
-    { href: '#/emp-reports', label: 'تقارير الموظفين', ic: 'file', perm: ['employee_reports.manage'] },
-    { href: '#/leaves', label: 'الإجازات', ic: 'palm', perm: ['leaves.manage'] },
-    { href: '#/closures', label: 'إغلاق الأيام والفترات', ic: 'closeLock', perm: ['closures.manage', 'closures.override'] },
-    { href: '#/audit', label: 'سجل العمليات', ic: 'history', perm: ['audit.view'] },
-    { href: '#/settings', label: 'الإعدادات والموقع', ic: 'settings', perm: ['settings.manage'] },
-  ].filter((m) => canAny(...m.perm));
-  if (adm.length) { adm[0] = { ...adm[0], sec: 'الإدارة' }; items.push(...adm); }
-  items.push({ sec: 'عام', href: '#/notifications', label: 'الإشعارات', ic: 'bell' });
-  items.push({ href: '#/install', label: 'تثبيت التطبيق', ic: 'phoneApp' });
-  items.push({ href: '#/account', label: 'حسابي وكلمة المرور', ic: 'user' });
-  return items;
+// ---------------- Menus: built from what the user may open ----------------
+export function menu() {
+  const m = [['/home', 'home', 'الرئيسية'], ...(isManager() && canAny('visits.create', ...ROUTES_P) ? [['/my-day', 'calendarCheck', 'يومي']] : []), ['/salons', 'store'], ['/invoices', 'receipt'], ['/payments', 'banknote'], ['/visits', 'mapPin'], ['/routes', 'route'], ['/targets', 'target'], ['/performance', 'trending', isManager() || can('employees.view') ? 'أداء الموظفين' : 'أدائي'], ['/reports', 'chart'], ['/alerts', 'clock'], ['/products', 'box'], ['/employees', 'users'], ['/accounting', 'cloud'], ['/import', 'upload'], ['/audit', 'history'], ['/settings', 'settings'], ['/account', 'user']];
+  return m.map(([p, ic, label]) => { const r = PAGES.find((x) => x.p === p); return { href: '#' + p, ic, label: label || r.title, ok: !r.perm || canAny(...r.perm) }; }).filter((x) => x.ok);
 }
-
 function bottomItems() {
-  if (!isManager()) return [
-    { href: '#/me', label: 'الرئيسية', ic: 'home' }, { href: '#/me/invoices', label: 'فواتيري', ic: 'receipt' },
-    { href: '#/me/dues', label: 'مستحقاتي', ic: 'wallet' }, { href: '#/me/attendance', label: 'الحضور', ic: 'clock' },
-    { href: '#more', label: 'المزيد', ic: 'menu' },
-  ];
-  const list = [];
-  if (can('dashboard.view')) list.push({ href: '#/dashboard', label: 'الرئيسية', ic: 'grid' });
-  if (worksShifts()) list.push({ href: '#/me', label: 'دوامي', ic: 'scissors' });
-  if (can('attendance.view')) list.push({ href: '#/attendance', label: 'الحضور', ic: 'mapPin' });
-  if (canAny('invoices.view', 'invoices.review')) list.push({ href: '#/invoices', label: 'الفواتير', ic: 'receipt' });
-  if (can('payments.view')) list.push({ href: '#/dues', label: 'المستحقات', ic: 'banknote' });
-  return [...list.slice(0, 4), { href: '#more', label: 'المزيد', ic: 'menu' }];
+  const all = menu(), pick = (...p) => p.map((x) => all.find((m) => m.href === '#' + x)).filter(Boolean);
+  if (!isManager()) return [...pick('/home', '/salons', '/visits', '/routes'), { href: '#/account', ic: 'user', label: 'حسابي' }];
+  return [...pick('/home', '/salons', '/invoices', '/visits').map((m) => (m.href === '#/invoices' ? { ...m, label: 'المبيعات' } : m)), { href: '#more', ic: 'menu', label: 'المزيد' }];
 }
+export function quickActions(salonId = '') {
+  const q = salonId ? `?salon=${salonId}` : '';
+  return [can('visits.create') && ['#/visits/new' + q, 'mapPin', 'زيارة جديدة'], can('sales.create') && ['#/sales/new' + q, 'receipt', 'عملية بيع'], can('payments.create') && ['#/payments/new' + q, 'banknote', 'تحصيل'], !salonId && can('salons.create') && ['#/salons?new=1', 'store', 'صالون جديد'], !salonId && canAny(...ROUTES_P) && ['#/routes/new', 'route', 'مسار جديد']].filter(Boolean);
+}
+export const quickGrid = (salonId) => html`<div class="quick">${quickActions(salonId).map(([h, ic, l]) => html`<a href="${h}">${icon(ic)}<span>${l}</span></a>`)}</div>`;
 
 function shell() {
-  const u = state.user;
-  const items = menu();
-  mount(root, html`
-    <div class="shell">
-      <aside class="side">
-        <img class="logo" src="/img/logo.jpg" alt="Mr. Vibe Salon">
-        <nav>${items.map((m) => html`${m.sec ? html`<div class="sec">${m.sec}</div>` : ''}<a href="${m.href}" data-nav>${icon(m.ic)}<span>${m.label}</span></a>`)}</nav>
-        <div class="me">${avatar(u)}<div style="min-width:0;flex:1"><b style="display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${u.full_name}</b><small class="muted">${ROLES[u.role]?.label}</small></div>
-          <button class="icon-btn" data-logout title="تسجيل الخروج">${icon('logout')}</button></div>
-      </aside>
-      <header class="topbar">
-        <div class="brand"><img src="/icons/icon-96.png" alt=""><div><b id="page-title">Mr. Vibe Salon</b><small>مستر فايب</small></div></div>
-        <a class="icon-btn" href="#/notifications" aria-label="الإشعارات">${icon('bell')}<span class="dot hidden" id="unread"></span></a>
-      </header>
+  const u = state.user, link = (m) => html`<a href="${m.href}" data-nav>${icon(m.ic)}<span>${m.label}</span></a>`;
+  mount(root, html`<div class="shell">
+      <aside class="side"><div class="brand"><img src="/img/logo.jpg" alt=""><div><b>${APP}</b><small>إدارة المبيعات والزيارات</small></div></div>
+        <nav>${menu().map(link)}</nav>
+        <div class="me">${avatar(u)}<div class="grow"><div class="b">${u.full_name}</div><small class="muted">${u.role_name}</small></div><button class="icon-btn" data-logout aria-label="تسجيل الخروج" title="تسجيل الخروج">${icon('logout')}</button></div></aside>
+      <header class="topbar"><img src="/icons/icon-96.png" alt=""><b id="page-title">${APP}</b><a class="icon-btn" href="#/notifications" aria-label="الإشعارات">${icon('bell')}<span class="dot hidden" id="unread"></span></a></header>
       <main class="content" id="view"></main>
-      <nav class="bottom-nav">${bottomItems().map((m) => html`<a href="${m.href}" data-nav>${icon(m.ic)}<span>${m.label}</span></a>`)}</nav>
-    </div>`);
+      ${quickActions().length ? html`<button class="fab" aria-label="إضافة سريعة">${icon('plus', 'lg')}</button>` : ''}
+      <nav class="bottom-nav">${bottomItems().map(link)}</nav></div>`);
   $('[data-logout]').addEventListener('click', logout);
-  $$('.bottom-nav a[href="#more"]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); moreSheet(); }));
+  $('.fab')?.addEventListener('click', () => sheet({ title: 'إضافة سريعة', body: html`<div class="list">${quickActions().map(([h, ic, l]) => html`<a class="row" href="${h}" data-close><span class="ic-box">${icon(ic)}</span><div class="t grow">${l}</div>${icon('chevL', 'sm')}</a>`)}</div>` }));
+  $('.bottom-nav a[href="#more"]')?.addEventListener('click', (e) => { e.preventDefault(); sheet({ title: 'كل الأقسام', body: menuList(), onMount: bindMenu }); });
 }
-
-function moreSheet() {
-  sheet({
-    title: 'القائمة',
-    body: html`<div class="list">${menu().map((m) => html`<a class="row" href="${m.href}" data-close>${icon(m.ic)}<div class="main"><div class="t">${m.label}</div></div>${icon('chevL', 'sm')}</a>`)}
-      <button class="row" data-out style="width:100%;color:var(--red);cursor:pointer">${icon('logout')}<div class="main" style="text-align:start"><div class="t">تسجيل الخروج</div></div></button></div>`,
-    onMount: (el) => el.querySelector('[data-out]').addEventListener('click', logout),
-  });
-}
-
-export function setTitle(t) { const el = $('#page-title'); if (el) el.textContent = t; document.title = `${t} — Mr. Vibe Salon`; }
-
-function homeHash() { return can('dashboard.view') ? '#/dashboard' : '#/me'; }
+export const menuList = () => html`<div class="list flat">${menu().filter((m) => m.href !== '#/home').map((m) => html`<a class="row" href="${m.href}" data-close>${icon(m.ic)}<div class="t grow">${m.label}</div>${icon('chevL', 'sm')}</a>`)}<button class="row bad-t" data-out>${icon('logout')}<div class="t grow">تسجيل الخروج</div></button></div>`;
+export const bindMenu = (el) => el.querySelector('[data-out]').addEventListener('click', logout);
+export function setTitle(t) { const el = $('#page-title'); if (el) el.textContent = t; document.title = `${t} | ${APP}`; }
 
 let renderSeq = 0;
 async function render() {
-  if (!state.user) return;
-  const { path, query } = parseHash();
-  if (path === '/' || path === '') { location.replace(homeHash()); return; }
-  const view = $('#view');
-  if (!view) return;
-  const route = ROUTES.find((r) => r.re.test(path));
-  $$('[data-nav]').forEach((a) => { const h = a.getAttribute('href').slice(1); a.classList.toggle('active', h === path || (h !== '/me' && h.length > 1 && path.startsWith(h + '/'))); });
-  if (!route) { mount(view, html`<div class="empty">${icon('alert')}<div>الصفحة غير موجودة</div></div>`); return; }
-  if (route.perm && !canAny(...route.perm)) { mount(view, html`<div class="empty">${icon('lock')}<div>ليست لديك صلاحية لهذه الصفحة</div></div>`); return; }
-  if (route.self && !worksShifts()) { location.replace(homeHash()); return; }
-  const m = path.match(route.re);
-  const params = {}; route.names.forEach((n, i) => { params[n] = decodeURIComponent(m[i + 1]); });
-  const seq = ++renderSeq;
-  view.innerHTML = '<div class="skel" style="height:120px"></div><div class="skel"></div><div class="skel"></div>';
-  window.scrollTo(0, 0);
-  try {
-    const mod = await route.load();
-    if (seq !== renderSeq) return;
-    await mod.render(view, { params, query, isCurrent: () => seq === renderSeq });
-  } catch (e) {
-    if (seq !== renderSeq) return;
-    if (e?.status === 401) return; // session ended (logout / expiry): the login screen takes over
-    console.error(e);
-    mount(view, html`<div class="empty">${icon('alert')}<div>${e.message || 'تعذر تحميل الصفحة'}</div><div style="margin-top:12px"><button class="btn sm" data-reload>${icon('refresh', 'sm')} إعادة المحاولة</button></div></div>`);
-    view.querySelector('[data-reload]').addEventListener('click', () => render());
-  }
+  if (!state.user || state.user.must_change_password) return; const { path, query } = parseHash(); if (path === '/') { location.replace('#/home'); return; }
+  const view = $('#view'); if (!view) return; const route = PAGES.find((r) => r.re.test(path)); const seq = ++renderSeq;
+  $$('[data-nav]').forEach((a) => { const h = a.getAttribute('href').slice(1); a.classList.toggle('active', h === path || path.startsWith(h + '/') || (h === '/invoices' && path === '/sales/new')); });
+  const fresh = document.createElement('div'); // page listeners die with the element
+  const msg = (ic, text, retry) => { mount(fresh, html`<div class="empty">${icon(ic)}<div>${text}</div>${retry ? html`<button class="btn sm" data-reload style="margin-top:12px">${icon('refresh', 'sm')} إعادة المحاولة</button>` : ''}</div>`); view.replaceChildren(fresh); fresh.querySelector('[data-reload]')?.addEventListener('click', render); };
+  document.body.classList.toggle('no-fab', !!route && /new|\/edit|settings|roles|import|accounting|audit|account|reports|performance/.test(path)); window.scrollTo(0, 0);
+  if (!route) return msg('alert', 'الصفحة غير موجودة'); setTitle(route.title); if (route.perm && !canAny(...route.perm)) return msg('lock', 'ليست لديك صلاحية لهذه الصفحة');
+  const m = path.match(route.re), params = Object.fromEntries(route.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
+  fresh.className = 'stack'; fresh.innerHTML = '<div class="skel" style="height:110px"></div><div class="skel"></div><div class="skel"></div>'; view.replaceChildren(fresh);
+  try { const mod = await import(`./pages/${route.mod}.js`); if (seq !== renderSeq) return undefined; await mod.render(fresh, { params, query, isCurrent: () => seq === renderSeq }); }
+  catch (e) { if (seq !== renderSeq || e?.status === 401) return undefined; if (!e.status) console.error(e); msg('alert', e.message || 'تعذر تحميل الصفحة', true); }
+  return undefined;
 }
 
 // ---------------- Notifications badge ----------------
@@ -180,83 +90,38 @@ async function pollUnread() {
   try { setUnread((await get('/api/notifications/unread')).unread); } catch { /* offline */ }
 }
 
-// ---------------- Auth screens ----------------
-function authFrame(inner) {
-  return html`<div class="auth"><div class="auth-card">
-    <img class="auth-logo" src="/img/logo.jpg" alt="Mr. Vibe Salon – مستر فايب">
-    <h1>نظام إدارة الصالون</h1>
-    <div class="panel">${inner}</div>
-    <div class="foot">Mr. Vibe Salon – مستر فايب</div></div></div>`;
-}
+// ---------------- Sign in ----------------
+const authFrame = (inner) => html`<div class="auth"><div class="auth-card"><img class="auth-logo" src="/img/logo.jpg" alt=""><h1>${APP}</h1><p class="tag">إدارة المبيعات والزيارات والتحصيل</p><div class="panel">${inner}</div></div></div>`;
+const showErr = (m) => { const e = $('#err'); e.textContent = m; e.classList.remove('hidden'); };
+const PW_HINT = '8 أحرف على الأقل، حروف وأرقام';
 
 function loginScreen(status) {
   if (status.setup_required) return setupScreen(status);
-  mount(root, authFrame(html`
-    <form class="form-grid" id="login" autocomplete="on">
-      <label class="field"><span>البريد الإلكتروني</span><input name="email" type="email" inputmode="email" autocomplete="username" required dir="ltr" placeholder="name@example.com"></label>
+  mount(root, authFrame(html`<form class="form-grid" id="login">
+      <label class="field"><span>اسم المستخدم</span><input name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required dir="ltr"></label>
       <label class="field"><span>كلمة المرور</span><input name="password" type="password" autocomplete="current-password" required dir="ltr"></label>
-      <label class="check"><input type="checkbox" name="remember"> تذكرني على هذا الجهاز</label>
-      <div class="err-box hidden" id="err"></div>
-      <button class="btn primary lg block" type="submit">${icon('login')} تسجيل الدخول</button>
-      <p class="muted" style="margin:0;font-size:12.5px;text-align:center">نسيت كلمة المرور؟ تواصل مع مدير الصالون لإعادة تعيينها.</p>
-    </form>`));
-  const f = $('#login');
-  f.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = f.querySelector('button[type=submit]'); btn.disabled = true; $('#err').classList.add('hidden');
-    try {
-      const r = await post('/api/auth/login', { email: f.email.value, password: f.password.value, remember: f.remember.checked });
-      await afterLogin(r.user);
-    } catch (err) { $('#err').textContent = err.message; $('#err').classList.remove('hidden'); }
-    finally { btn.disabled = false; }
-  });
+      <label class="check"><input type="checkbox" name="remember" checked> تذكرني على هذا الجهاز</label><div class="err-box hidden" id="err"></div>
+      <button class="btn primary lg block">تسجيل الدخول</button><p class="muted" style="text-align:center"><small>نسيت كلمة المرور؟ اطلب من المدير إعادة تعيينها.</small></p></form>`));
+  $('#login').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target, b = $('.btn', f); b.disabled = true; $('#err').classList.add('hidden'); try { await afterLogin((await post('/api/auth/login', { login: f.login.value, password: f.password.value, remember: f.remember.checked })).user); } catch (x) { showErr(x.message); } finally { b.disabled = false; } });
+  return undefined;
 }
-
 function setupScreen(status) {
-  mount(root, authFrame(html`
-    <h3 style="margin:0 0 6px">إنشاء حساب المدير</h3>
-    <p class="muted" style="margin:0 0 14px;font-size:13px">يظهر هذا مرة واحدة فقط عند أول تشغيل. أدخل رمز الإعداد (SETUP_TOKEN) المحفوظ على الخادم.</p>
-    ${status.setup_enabled ? html`<form class="form-grid" id="setup">
-      <label class="field"><span>رمز الإعداد</span><input name="setup_token" required dir="ltr" autocomplete="off"></label>
-      <label class="field"><span>الاسم الكامل</span><input name="full_name" required></label>
-      <label class="field"><span>البريد الإلكتروني</span><input name="email" type="email" required dir="ltr" autocomplete="username"></label>
-      <label class="field"><span>كلمة المرور</span><input name="password" type="password" required dir="ltr" autocomplete="new-password"><small>8 أحرف على الأقل وتحتوي حروفاً وأرقاماً</small></label>
-      <div class="err-box hidden" id="err"></div>
-      <button class="btn primary lg block" type="submit">إنشاء الحساب</button></form>`
-    : html`<div class="err-box">لم يتم ضبط رمز الإعداد SETUP_TOKEN على الخادم بعد.</div>`}`));
-  $('#setup')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    try {
-      const r = await post('/api/auth/setup', { setup_token: f.setup_token.value, full_name: f.full_name.value, email: f.email.value, password: f.password.value });
-      await afterLogin(r.user);
-    } catch (err) { $('#err').textContent = err.message; $('#err').classList.remove('hidden'); }
-  });
+  mount(root, authFrame(html`<h3>إنشاء حساب المدير</h3><p class="muted" style="margin:4px 0 14px">تظهر هذه الصفحة مرة واحدة عند أول تشغيل. رمز الإعداد هو قيمة SETUP_TOKEN التي حفظتها في إعدادات Cloudflare.</p>
+    ${status.setup_enabled ? html`<form class="form-grid" id="setup"><label class="field"><span>رمز الإعداد</span><input name="setup_token" type="password" required dir="ltr" autocomplete="off"></label><label class="field"><span>الاسم الكامل</span><input name="full_name" required></label>
+      <label class="field"><span>اسم المستخدم</span><input name="username" required dir="ltr" autocapitalize="none" autocomplete="username" pattern="[A-Za-z0-9._\\-]{3,30}"><small>حروف إنجليزية وأرقام</small></label><label class="field"><span>كلمة المرور</span><input name="password" type="password" required dir="ltr" autocomplete="new-password"><small>${PW_HINT}</small></label><div class="err-box hidden" id="err"></div><button class="btn primary lg block">إنشاء الحساب</button></form>` : html`<div class="err-box">لم يُضف رمز الإعداد SETUP_TOKEN في إعدادات Cloudflare بعد.</div>`}`));
+  $('#setup')?.addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target; try { await afterLogin((await post('/api/auth/setup', { setup_token: f.setup_token.value, full_name: f.full_name.value, username: f.username.value, password: f.password.value })).user); } catch (x) { showErr(x.message); } });
 }
-
 function mustChangeScreen() {
-  mount(root, authFrame(html`
-    <h3 style="margin:0 0 6px">تعيين كلمة مرور جديدة</h3>
-    <p class="muted" style="margin:0 0 14px;font-size:13px">مرحباً ${state.user.full_name}، لحماية حسابك اختر كلمة مرور خاصة بك قبل المتابعة.</p>
-    <form class="form-grid" id="pw">
-      <label class="field"><span>كلمة المرور المؤقتة</span><input name="current" type="password" required dir="ltr" autocomplete="current-password"></label>
-      <label class="field"><span>كلمة المرور الجديدة</span><input name="next" type="password" required dir="ltr" autocomplete="new-password"><small>8 أحرف على الأقل وتحتوي حروفاً وأرقاماً</small></label>
-      <div class="err-box hidden" id="err"></div>
-      <button class="btn primary lg block" type="submit">حفظ والمتابعة</button>
-      <button class="btn ghost block" type="button" data-out>تسجيل الخروج</button></form>`));
+  mount(root, authFrame(html`<h3>اختر كلمة مرور جديدة</h3><p class="muted" style="margin:4px 0 14px">مرحباً ${state.user.full_name}، غيّر كلمة المرور المؤقتة قبل المتابعة.</p><form class="form-grid" id="pw"><label class="field"><span>كلمة المرور المؤقتة</span><input name="current" type="password" required dir="ltr" autocomplete="current-password"></label><label class="field"><span>كلمة المرور الجديدة</span><input name="next" type="password" required dir="ltr" autocomplete="new-password"><small>${PW_HINT}</small></label><div class="err-box hidden" id="err"></div><button class="btn primary lg block">حفظ والمتابعة</button><button class="btn ghost block" type="button" data-out>تسجيل الخروج</button></form>`));
   $('[data-out]').addEventListener('click', logout);
-  $('#pw').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try { await post('/api/auth/password', { current: e.target.current.value, next: e.target.next.value }); const me = await get('/api/auth/me'); await afterLogin(me.user); toast('تم تحديث كلمة المرور'); }
-    catch (err) { $('#err').textContent = err.message; $('#err').classList.remove('hidden'); }
-  });
+  $('#pw').addEventListener('submit', async (e) => { e.preventDefault(); try { await post('/api/auth/password', { current: e.target.current.value, next: e.target.next.value }); await afterLogin((await get('/api/auth/me')).user); toast('تم تحديث كلمة المرور'); } catch (x) { showErr(x.message); } });
 }
 
 async function afterLogin(user) {
   state.user = user; state.perms = new Set(user.permissions);
   if (user.must_change_password) return mustChangeScreen();
   shell();
-  if (!location.hash || location.hash === '#/' || location.hash === '#/login') location.replace(homeHash());
+  if (!location.hash || location.hash === '#/' || location.hash === '#/login') history.replaceState(null, '', '#/home');
   render();
   pollUnread();
   clearInterval(pollTimer); pollTimer = setInterval(pollUnread, 60000);
@@ -277,9 +142,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 
 // ---------------- PWA ----------------
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installEvt = e; document.dispatchEvent(new Event('installable')); });
-window.addEventListener('appinstalled', () => { state.installEvt = null; toast('تم تثبيت التطبيق ✓'); });
-if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
-  navigator.serviceWorker?.register('/sw.js').then((reg) => {
+window.addEventListener('appinstalled', () => { state.installEvt = null; toast('تم تثبيت التطبيق'); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('/sw.js').then((reg) => {
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
       w?.addEventListener('statechange', () => {
@@ -298,7 +163,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:' || location.h
 async function boot() {
   try {
     const st = await get('/api/auth/status');
-    state.salon = st.salon; state.today = st.today; setCurrency(st.salon?.currency);
+    state.company = st.company; state.today = st.today; setCurrency(st.company?.currency);
     if (st.user) await afterLogin(st.user); else loginScreen(st);
   } catch (e) {
     mount(root, authFrame(html`<div class="err-box">${e.message}</div><button class="btn block" style="margin-top:12px" data-reload>إعادة المحاولة</button>`));
