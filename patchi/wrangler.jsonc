@@ -8,13 +8,14 @@
   // Static files are bundled into the Worker by scripts/embed-assets.mjs (npm run build)
   "rules": [{ "type": "Data", "globs": ["**/*.bin"], "fallthrough": true }],
   "d1_databases": [
-    { "binding": "DB", "database_name": "patchi-hair-crm-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "patchi-hair-crm-db", "database_id": "c65eda1b-2df5-442c-805c-c42753ba67a6", "migrations_dir": "migrations" }
   ],
   // Private storage: visit photos, payment proofs, documents, daily backups. Served only through /api/files/:id.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "patchi-hair-crm-files" }],
-  "observability": { "enabled": true },
-  // Every 30 minutes: accounting sync when due, alerts and a backup once a day
-  "triggers": { "crons": ["*/30 * * * *"] }
+  "observability": { "enabled": true }
+  // Accounting sync, alerts and the daily backup run while the site is in use (see jobsOnUse in worker/index.js),
+  // because the account's 5 free cron triggers are taken. With a free slot or a paid plan, also add:
+  //   "triggers": { "crons": ["*/30 * * * *"] }
   // Secrets (never commit): npx wrangler secret put <NAME>
   //   SETUP_TOKEN            required once, to create the first admin
   //   ACCOUNTING_API_KEY     optional, accounting system read-only key

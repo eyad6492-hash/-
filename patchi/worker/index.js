@@ -61,14 +61,27 @@ async function handleApi(req, env) {
   return route.handler(ctx);
 }
 
+// Background jobs run from the cron trigger when the Cloudflare plan has room for one. Without it they run while the
+// site is in use: the first unread-count poll of each 10-minute slot starts them, after its own answer is sent.
+let lastSlot = 0;
+async function jobsOnUse(env, now) {
+  const slot = Math.floor(now / 600e3); if (slot === lastSlot) return; lastSlot = slot;
+  const { meta } = await env.DB.prepare('INSERT OR IGNORE INTO notification_keys (key, created_at) VALUES (?,?)').bind(`jobs:${slot}`, new Date().toISOString()).run();
+  if (meta.changes) await runScheduled(env, now);
+}
+
 export default {
   async scheduled(_event, env, ectx) {
     ectx.waitUntil(runScheduled(env).then((n) => console.log('scheduled:', n.join(', ') || 'nothing due')));
   },
-  async fetch(req, env) {
+  async fetch(req, env, ectx) {
     const url = new URL(req.url);
     try {
-      if (url.pathname.startsWith('/api/')) return withHeaders(await handleApi(req, env));
+      if (url.pathname.startsWith('/api/')) {
+        const res = await handleApi(req, env);
+        if (url.pathname === '/api/notifications/unread' && res.ok && (env.TEST_MODE !== '1' || req.headers.get('x-test-jobs'))) ectx.waitUntil(jobsOnUse(env, (env.TEST_MODE === '1' && Number(req.headers.get('x-test-now'))) || Date.now()).catch((e) => console.error('jobs', e.message)));
+        return withHeaders(res);
+      }
       return withHeaders(serveStatic(req));
     } catch (e) {
       if (e instanceof HttpError) return withHeaders(json({ error: e.message, code: e.code, ...(e.extra || {}) }, e.status));
