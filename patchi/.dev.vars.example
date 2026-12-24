@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local development (never commit .dev.vars)
+SETUP_TOKEN=change-me-to-a-long-random-string
+# ACCOUNTING_API_KEY=
+# GOOGLE_MAPS_API_KEY=
+# ORS_API_KEY=

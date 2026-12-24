@@ -1,0 +1,26 @@
+{
+  // Patchi Hair CRM — Cloudflare Workers config.
+  // This is a separate Worker, database and bucket from the old "mr-vibe-salon" system, which is left untouched.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "patchi-hair-crm",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  // Static files are bundled into the Worker by scripts/embed-assets.mjs (npm run build)
+  "rules": [{ "type": "Data", "globs": ["**/*.bin"], "fallthrough": true }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "patchi-hair-crm-db", "database_id": "c65eda1b-2df5-442c-805c-c42753ba67a6", "migrations_dir": "migrations" }
+  ],
+  // Private storage: visit photos, payment proofs, documents, daily backups. Served only through /api/files/:id.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "patchi-hair-crm-files" }],
+  "observability": { "enabled": true },
+  // Background jobs (Zoho sync, alerts, daily backup): an alarm every 5 minutes, because the account's 5 free cron
+  // triggers are taken by other Workers. See Ticker in worker/index.js.
+  "durable_objects": { "bindings": [{ "name": "TICKER", "class_name": "Ticker" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ticker"] }]
+  // Secrets (never commit): npx wrangler secret put <NAME>
+  //   SETUP_TOKEN            required once, to create the first admin
+  //   ZOHO_CLIENT_ID         Zoho Books link: OAuth client from api-console.zoho.com
+  //   ZOHO_CLIENT_SECRET     its secret; it also encrypts the stored tokens
+  //   GOOGLE_MAPS_API_KEY    optional, road distances/times from Google Routes API
+  //   ORS_API_KEY            optional alternative, OpenRouteService
+}
