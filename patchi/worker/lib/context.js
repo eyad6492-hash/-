@@ -3,7 +3,7 @@ import { HttpError, bad, forbidden, newId, nowISO } from './util.js';
 import { sha256hex } from './crypto.js';
 
 export const SETTINGS_DEFAULTS = {
-  company_name: 'Patchi Hair',
+  company_name: 'مؤسسة التجارة الراقية',
   company_phone: '', company_address: '', company_tax_no: '',
   currency_symbol: 'ر.س',
   tz_offset_minutes: 180,           // Asia/Riyadh (UTC+3, no DST)

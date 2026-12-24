@@ -63,3 +63,16 @@ export function zohoMock() {
   };
   return { z, handler, ...api };
 }
+
+/** Runs in the browser: texts on the page whose contrast with what is behind them is under 4.5 (3 for large text). */
+export function lowContrast() {
+  const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { c: m.slice(0, 3), a: m[3] ?? 1 }; }, lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const behind = (el) => { const over = []; for (let e = el; e; e = e.parentElement) { const s = getComputedStyle(e), b = rgb(s.backgroundColor); if (b.a) { over.push(b); if (b.a === 1) break; } } return over.reverse().reduce((base, b) => base.map((v, i) => v * (1 - b.a) + b.c[i] * b.a), [255, 255, 255]); };
+  const bad = new Set(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) {
+    const el = w.currentNode.parentElement, t = w.currentNode.textContent.trim(); if (!t || !el.checkVisibility?.({ opacityProperty: true }) || el.closest('script, style, option, :disabled, .leaflet-container, .toasts')) continue;
+    const s = getComputedStyle(el), svg = el.closest('svg'), f = rgb(svg ? s.fill : s.color), bg = behind(svg ? svg.parentElement : el), a = lum(f.c), b = lum(bg), k = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), px = parseFloat(s.fontSize);
+    if (k < (px >= 24 || (px >= 18.6 && s.fontWeight >= 600) ? 3 : 4.5)) bad.add(`${t.slice(0, 25)} (${el.className || el.tagName}) ${k.toFixed(2)}`);
+  }
+  return [...bad];
+}

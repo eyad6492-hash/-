@@ -52,10 +52,10 @@ export async function elementToPdf(el, filename, { title = '' } = {}) {
     pdf.addImage(part.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, pageW, h / pxPerMm);
     pdf.setFontSize(8); pdf.setTextColor(130, 118, 100);
     pdf.text(`${i + 1} / ${cuts.length}`, pageW / 2, pageH - 4, { align: 'center' });
-    pdf.text('Patchi Hair', pageW - 10, pageH - 4, { align: 'right' });
+    pdf.text('Al Tejara Al Raqiya', pageW - 10, pageH - 4, { align: 'right' });
     if (title) pdf.text(title, 10, pageH - 4);
   });
-  pdf.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Patchi Hair' });
+  pdf.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Al Tejara Al Raqiya' });
   return new File([pdf.output('blob')], filename, { type: 'application/pdf' });
 }
 

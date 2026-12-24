@@ -1,4 +1,4 @@
-# Patchi Hair CRM
+# مؤسسة التجارة الراقية: نظام المبيعات والزيارات (الاسم التقني: patchi-hair-crm)
 
 نظام ويب لإدارة توزيع وبيع منتجات Patchi Hair على الصوالين: الصوالين والمبيعات والفواتير والتحصيلات والزيارات والمسارات والأهداف والموظفين والتقارير. عربي من اليمين إلى اليسار، مصمم للجوال أولاً، ويمكن تثبيته كتطبيق.
 
@@ -89,3 +89,8 @@ npm run test:ui   # المتصفح: جوال وكمبيوتر. أضف SHOTS=/pat
 ```
 
 الاختبارات تعمل على قاعدة مؤقتة ببيانات تجريبية، ولا تلمس القاعدة الفعلية.
+
+## Name and look
+
+The name shown to people is «مؤسسة التجارة الراقية» (installed app: «التجارة الراقية»). Technical names (Worker, database, storage, cookie, address) stay `patchi-hair-crm`.
+Light, dark or device look: `public/js/theme.js` and the variables at the top of `public/css/app.css`; the choice is kept per device. PDF files always use the light look.

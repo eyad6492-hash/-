@@ -5,7 +5,7 @@ export const state = { user: null, perms: new Set(), company: {}, today: null, u
 export const can = (p) => state.perms.has(p);
 export const canAny = (...p) => p.some((x) => state.perms.has(x));
 const isManager = () => can('dashboard.view');
-const APP = 'Patchi Hair';
+const APP = 'مؤسسة التجارة الراقية';
 const root = $('#app');
 
 // ---------------- Pages: path, module, permissions (any of), title ----------------
@@ -43,17 +43,21 @@ export function quickActions(salonId = '') {
 }
 export const quickGrid = (salonId) => html`<div class="quick">${quickActions(salonId).map(([h, ic, l]) => html`<a href="${h}">${icon(ic)}<span>${l}</span></a>`)}</div>`;
 
+/** The button shows what a press switches to. */
+function drawThemeBtn() { const b = $('[data-theme-btn]'); if (!b) return; const dark = window.appTheme.isDark(), l = dark ? 'الوضع الفاتح' : 'الوضع الليلي'; b.innerHTML = String(icon(dark ? 'sun' : 'moon')); b.setAttribute('aria-label', l); b.title = l; }
+addEventListener('themechange', drawThemeBtn);
+
 function shell() {
   const u = state.user, link = (m) => html`<a href="${m.href}" data-nav>${icon(m.ic)}<span>${m.label}</span></a>`;
   mount(root, html`<div class="shell">
       <aside class="side"><div class="brand"><img src="/img/logo.jpg" alt=""><div><b>${APP}</b><small>إدارة المبيعات والزيارات</small></div></div>
         <nav>${menu().map(link)}</nav>
         <div class="me">${avatar(u)}<div class="grow"><div class="b">${u.full_name}</div><small class="muted">${u.role_name}</small></div><button class="icon-btn" data-logout aria-label="تسجيل الخروج" title="تسجيل الخروج">${icon('logout')}</button></div></aside>
-      <header class="topbar"><img src="/icons/icon-96.png?v=2" alt=""><b id="page-title">${APP}</b><a class="icon-btn" href="#/notifications" aria-label="الإشعارات">${icon('bell')}<span class="dot hidden" id="unread"></span></a></header>
+      <header class="topbar"><img src="/icons/icon-96.png?v=2" alt=""><b id="page-title">${APP}</b><button class="icon-btn" data-theme-btn></button><a class="icon-btn" href="#/notifications" aria-label="الإشعارات">${icon('bell')}<span class="dot hidden" id="unread"></span></a></header>
       <main class="content" id="view"></main>
       ${quickActions().length ? html`<button class="fab" aria-label="إضافة سريعة">${icon('plus', 'lg')}</button>` : ''}
       <nav class="bottom-nav">${bottomItems().map(link)}</nav></div>`);
-  $('[data-logout]').addEventListener('click', logout);
+  $('[data-logout]').addEventListener('click', logout); $('[data-theme-btn]').addEventListener('click', () => window.appTheme.set(window.appTheme.isDark() ? 'light' : 'dark')); drawThemeBtn();
   $('.fab')?.addEventListener('click', () => sheet({ title: 'إضافة سريعة', body: html`<div class="list">${quickActions().map(([h, ic, l]) => html`<a class="row" href="${h}" data-close><span class="ic-box">${icon(ic)}</span><div class="t grow">${l}</div>${icon('chevL', 'sm')}</a>`)}</div>` }));
   $('.bottom-nav a[href="#more"]')?.addEventListener('click', (e) => { e.preventDefault(); sheet({ title: 'كل الأقسام', body: menuList(), onMount: bindMenu }); });
 }
