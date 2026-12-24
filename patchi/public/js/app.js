@@ -49,7 +49,7 @@ function shell() {
       <aside class="side"><div class="brand"><img src="/img/logo.jpg" alt=""><div><b>${APP}</b><small>إدارة المبيعات والزيارات</small></div></div>
         <nav>${menu().map(link)}</nav>
         <div class="me">${avatar(u)}<div class="grow"><div class="b">${u.full_name}</div><small class="muted">${u.role_name}</small></div><button class="icon-btn" data-logout aria-label="تسجيل الخروج" title="تسجيل الخروج">${icon('logout')}</button></div></aside>
-      <header class="topbar"><img src="/icons/icon-96.png" alt=""><b id="page-title">${APP}</b><a class="icon-btn" href="#/notifications" aria-label="الإشعارات">${icon('bell')}<span class="dot hidden" id="unread"></span></a></header>
+      <header class="topbar"><img src="/icons/icon-96.png?v=2" alt=""><b id="page-title">${APP}</b><a class="icon-btn" href="#/notifications" aria-label="الإشعارات">${icon('bell')}<span class="dot hidden" id="unread"></span></a></header>
       <main class="content" id="view"></main>
       ${quickActions().length ? html`<button class="fab" aria-label="إضافة سريعة">${icon('plus', 'lg')}</button>` : ''}
       <nav class="bottom-nav">${bottomItems().map(link)}</nav></div>`);
