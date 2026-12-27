@@ -25,7 +25,7 @@ const One: React.FC<{i: number}> = ({i}) => { const [name, mk, bg, fg, ln] = ITE
 const Where: React.FC = () => <AbsoluteFill><One i={0} /><One i={1} /><One i={2} /></AbsoluteFill>;
 
 const Drop: React.FC = () => { const t = useT(), i = spr(t, .02, 14, 130), f = ip(t, 1.05, 1.42, 0, 1, (n) => n ** 3), hit = 1.36, sq = t > hit ? Math.exp(-(t - hit) * 6) * Math.sin((t - hit) * 26) * .13 : 0, b = spr(t, .35, 15, 110);
-  const y = 760 + f * 520, sc = (1 - f * .56) * (.6 + .4 * i);
+  const y = 915 + f * 365, sc = (1 - f * .56) * (.6 + .4 * i);
   return <AbsoluteFill style={{background: 'radial-gradient(circle at 50% 52%, #fff6e9, #f0d3a8 60%, #d3aa6c)', transform: shake(t, hit, 14, .3), overflow: 'hidden'}}>
     <svg width={1080} height={1920} style={{position: 'absolute'}}><g transform={`translate(540 900) rotate(${t * 14})`}>{Array.from({length: 18}, (_, i) => <path key={i} d="M0 0 L-90 -1500 L90 -1500Z" transform={`rotate(${i * 20})`} fill="#fff" opacity={.24} />)}</g></svg>
     {t < 1.46 && <div style={{position: 'absolute', left: 0, right: 0, top: y - 300, height: 600, transform: `scale(${sc})`}}><Device kind="s20" h={640} ry={-24 + t * 22} rz={f * -10} light={1.3} sheen={(t - .3) / .6} shadow={false} /></div>}
