@@ -1,0 +1,1 @@
+{"name":"wijha-ads","version":"1.0.0","private":true,"scripts":{"studio":"remotion studio","render":"node tools/render.mjs","audio":"python3 tools/audio.py"},"dependencies":{"@remotion/cli":"4.0.551","react":"19.2.3","react-dom":"19.2.3","remotion":"4.0.551","three":"0.180.0"},"devDependencies":{"@types/react":"19.2.7","@types/three":"0.180.0","typescript":"5.9.3"}}
