@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>إدارة لعبة الطابور</title>
+<link rel="icon" href="img/icon.png"><link rel="stylesheet" href="style.css">
+<style>html,body{height:auto;overflow:auto;user-select:text;-webkit-user-select:text}main{max-width:900px;margin:auto;padding:20px 16px 60px;display:grid;gap:16px}h2{margin-top:12px}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{text-align:start;padding:8px;border-bottom:1px solid #4a301e33;white-space:nowrap}form{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;align-items:end}form label{margin:0;font-size:15px}form input{display:block;width:100%;min-height:44px;border:1.5px solid var(--ink);border-radius:10px;padding:0 10px;background:#fff}form .lv{grid-column:1/-1;display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}[hidden]{display:none!important}</style></head>
+<body><main><h1>إدارة لعبة الطابور</h1><p id="msg" role="status"></p>
+<form id="login"><label>مفتاح الإدارة<input id="key" type="password" autocomplete="current-password"></label><button class="second">دخول</button></form>
+<div id="app" hidden style="display:grid;gap:16px"><div class="label"><dl><div><dt>اللاعبين</dt><dd id="players"></dd></div><div><dt>الجولات</dt><dd id="rounds"></dd></div><div><dt>مجموع النقاط</dt><dd id="points"></dd></div></dl></div>
+<div class="pair"><button class="second" id="toggle"></button><button class="second" id="reload">تحديث</button></div>
+<h2>السرعة والصعوبة والمستويات</h2><form id="config"></form>
+<h2>موسم جديد</h2><p>يبدأ ترتيب المتصدرين من الصفر، ويبقى مجموع نقاط اللاعبين كما هو. الموسم الحالي: <b id="season"></b></p><form id="seasonForm"><label>اسم الموسم<input id="seasonName" maxlength="16"></label><button class="second">ابدأ الموسم</button></form>
+<h2>الأكثر نشاطاً</h2><div class="scroll"><table id="active"></table></div>
+<h2>نتائج موقوفة أو مرفوضة</h2><div class="scroll"><table id="checks"></table></div></div></main>
+<script type="module">
+const $=i=>document.getElementById(i),NAMES={travel:'مدى حركة البوكس',speedStart:'سرعة البداية',speedStep:'زيادة السرعة لكل بوكس',speedMax:'أقصى سرعة',perfect:'سماحية «مضبوط»',minWidth:'أقل عرض للبوكس',growEvery:'كم مضبوطة ترجّع الحجم',growBy:'مقدار رجوع الحجم',points:'نقاط البوكس',perfectBonus:'مكافأة المضبوط',comboStep:'زيادة التتابع',comboMax:'أقصى زيادة تتابع',stageEvery:'بوكسات المرحلة',stageBonus:'مكافأة المرحلة'};
+let key='',d;const n=x=>Number(x||0).toLocaleString('en-US'),say=t=>$('msg').textContent=t;
+async function api(m,p,b){const r=await fetch('api/admin/'+p,{method:m,headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:b&&JSON.stringify(b)}),j=await r.json();if(!r.ok)throw Error(j.message);return j}
+const run=f=>async e=>{e?.preventDefault();try{await f();await load();say('تم')}catch(x){say(x.message)}};
+function table(id,head,rows){const t=$(id),h=t.createTHead?(t.replaceChildren(),t.insertRow()):0;head.forEach(x=>{const c=document.createElement('th');c.textContent=x;h.append(c)});rows.forEach(r=>{const o=t.insertRow();r.forEach(v=>{const c=o.insertCell();v instanceof Node?c.append(v):c.textContent=v})})}
+const btn=(t,f)=>{const b=document.createElement('button');b.className='second';b.textContent=t;b.onclick=run(f);return b};
+function field(label,value,name,type='number'){const l=document.createElement('label'),i=document.createElement('input');l.textContent=label;i.type=type;if(type==='number')i.step='any';i.value=value;i.name=name;l.append(i);return l}
+async function load(){d=await api('GET','stats');$('login').hidden=true;$('app').hidden=false;$('players').textContent=n(d.players);$('rounds').textContent=n(d.rounds);$('points').textContent=n(d.points);$('season').textContent=d.season.name;$('toggle').textContent=d.config.enabled?'إيقاف اللعبة مؤقتاً':'تشغيل اللعبة';
+const s=document.createElement('button');s.className='second';s.textContent='حفظ الإعدادات';$('config').replaceChildren(...Object.entries(NAMES).map(([k,t])=>field(t,d.config[k],k)),...d.config.levels.map((l,i)=>{const w=document.createElement('div');w.className='lv';w.append(field('المستوى '+(i+1),l.name,'n'+i,'text'),field('يبدأ من',l.at,'a'+i),field('مكافأته',l.bonus,'b'+i));return w}),s);
+table('active',['اللاعب','الجولات','المجموع','الأفضل',''],d.active.map(p=>[p.name,n(p.rounds),n(p.total),n(p.best),btn(p.hidden?'إظهار':'إخفاء من الترتيب',()=>api('POST','hide',{id:p.id,hidden:!p.hidden}))]));
+table('checks',['اللاعب','السبب','النقاط','البوكسات',''],d.checks.map(r=>[r.name,r.reason,n(r.score),n(r.boxes),r.status==='review'?btn('اعتماد',()=>api('POST','approve',{id:r.id})):'مرفوضة']))}
+$('login').onsubmit=async e=>{e.preventDefault();key=$('key').value;try{await load();say('')}catch(x){say(x.message)}};$('reload').onclick=run(async()=>{});$('toggle').onclick=run(()=>api('PUT','config',{enabled:!d.config.enabled}));
+$('config').onsubmit=run(()=>{const f=$('config').elements,b={};for(const k in NAMES)b[k]=Number(f[k].value);b.levels=d.config.levels.map((_,i)=>({name:f['n'+i].value,at:Number(f['a'+i].value),bonus:Number(f['b'+i].value)}));return api('PUT','config',b)});
+$('seasonForm').onsubmit=run(()=>api('POST','season',{name:$('seasonName').value}));
+</script></body></html>
