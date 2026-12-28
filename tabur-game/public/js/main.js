@@ -81,8 +81,8 @@ async function finish() {
 }
 
 async function share() {
-  const text = `كدّست ${num(s.boxes)} بوكس وجبت ${num(s.score)} نقطة في لعبة الطابور! تقدر تكسر رقمي؟`, url = self === top ? location.origin + location.pathname : ''; // framed previews have no address worth sharing
-  try { if (navigator.share) { await navigator.share({ title: 'لعبة الطابور', text, ...(url && { url }) }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const text = `كدّست ${num(s.boxes)} بوكس وجبت ${num(s.score)} نقطة في لعبة طابور! تقدر تكسر رقمي؟`, url = self === top ? location.origin + location.pathname : ''; // framed previews have no address worth sharing
+  try { if (navigator.share) { await navigator.share({ title: 'لعبة طابور', text, ...(url && { url }) }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText((text + '\n' + url).trim()); $('overNote').textContent = 'انسخت النتيجة، الصقها لأصحابك'; } catch { $('overNote').textContent = 'المتصفح منع النسخ'; }
 }
 
