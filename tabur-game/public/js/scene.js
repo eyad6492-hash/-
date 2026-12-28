@@ -140,7 +140,7 @@ export async function createScene(el, onProgress = () => {}) {
       const c = wide - w;
       if (e.d > 0) { tumble(u1 - c, u1, x + w / 2 + c / 2, 1); u1 -= c; } else { tumble(u0, u0 + c, x - w / 2 - c / 2, -1); u0 += c; }
     } else if (e.grew) { u0 = Math.max(0, Math.min(1 - w, u0 - (w - wide) / 2)); u1 = u0 + w; }
-    const b = put(u0, u1, x, boxes.length); b.userData.t = 0;
+    const b = put(u0, u1, x, boxes.length); b.userData.t = 0; b.userData.from = e.grew ? wide / w : 1;
     if (e.kind === 'perfect') ring(w, x, boxes.length * H - H + .012, e.combo); else shake = calm ? 0 : .02;
     wobble = calm ? 0 : e.kind === 'perfect' ? .008 : .02 + Math.min(.05, Math.abs(e.d) * .14); wobT = 0; d.land();
   }
@@ -165,7 +165,7 @@ export async function createScene(el, onProgress = () => {}) {
     const n = boxes.length, sway = wobble * Math.exp(-wobT * (mode === 'end' ? 1.7 : 5)) * Math.sin(wobT * (mode === 'end' ? 8 : 21));
     boxes.forEach((m, i) => {
       const u = m.userData, k = Math.max(0, 1 - (n - 1 - i) / 9); if (mode !== 'home') m.position.x = u.x + sway * k * k;
-      if (u.t !== undefined && u.t < 1) { u.t = Math.min(1, u.t + dt / .24); const q = calm ? 0 : Math.sin(u.t * Math.PI) * (1 - u.t) * .16; m.scale.set(1 + q * .5, 1 - q, 1 + q * .5); m.position.y = i * H + H / 2 - H * q / 2; }
+      if (u.t !== undefined && u.t < 1) { u.t = Math.min(1, u.t + dt / .24); const q = calm ? 0 : Math.sin(u.t * Math.PI) * (1 - u.t) * .16; m.scale.set((calm ? 1 : lerp(u.from, 1, 1 - (1 - u.t) ** 3)) * (1 + q * .5), 1 - q, 1 + q * .5); m.position.y = i * H + H / 2 - H * q / 2; }
     });
     for (let i = rings.length; i--;) { const r = rings[i]; r.userData.t += dt / .55; const t = r.userData.t; r.scale.setScalar(1 + t * .55); r.material.opacity = 1 - t; if (t >= 1) { free(r); r.material.dispose(); rings.splice(i, 1); } }
     if (bits.visible) {

@@ -57,7 +57,7 @@ function tap() {
     if (e.kind === 'perfect') { play.perfect(s.combo); navigator.vibrate?.(12); } else play.cut();
     if (record) { pop('رقم قياسي!', null, true); play.record(); scene.celebrate(); }
     else if (e.stage) { pop(`${n} بوكس!`, `مكافأة \u2066+${cfg.stageBonus * e.stage}\u2069`); play.stage(); scene.celebrate(70); }
-    else if (e.kind === 'perfect') pop(s.combo > 1 ? `مضبوط ×${s.combo}` : 'مضبوط!', e.grew ? 'كبر البوكس!' : `\u2066+${e.gain}\u2069`, s.combo > 2);
+    else if (e.kind === 'perfect') pop(s.combo > 1 ? `مضبوط ×${s.combo}` : 'مضبوط!', `\u2066+${e.gain}\u2069` + (e.grew ? ' وكبر البوكس' : ''), s.combo > 2);
     if (e.stage) scene.stage(e.stage);
     next();
   });
@@ -100,7 +100,7 @@ async function loadBoard(range) {
   list.replaceChildren(...rows.map((r, i) => { const li = el('li', r.me || r.id === m.id && m.id ? 'me' : ''), n = el('div', 'n', r.name); n.append(el('small', '', `أفضل نتيجة ${num(r.best)}`)); li.append(el('span', 'r', i + 1), n, el('span', 'p', num(r.total))); return li; }));
 }
 function how() {
-  const m = store.me(), l = levelOf(cfg, m.total); $('howGrow').textContent = cfg.growEvery; $('howStage').textContent = cfg.stageEvery;
+  const m = store.me(), l = levelOf(cfg, m.total); $('howGrow').textContent = cfg.growEvery > 1 ? `كل ${cfg.growEvery} مضبوطة ورا بعض` : 'كل مرة تنزّله مضبوط'; $('howStage').textContent = cfg.stageEvery;
   $('levels').replaceChildren(...cfg.levels.map((x, i) => { const li = el('li', i === l ? 'now' : ''); li.append(el('span', '', x.name + (i === l ? ' (مستواك)' : '')), el('span', '', num(x.at) + ' نقطة')); return li; }));
   $('badges').replaceChildren(...BADGES.map(b => { const li = el('li', m.badges.includes(b.id) ? 'got' : ''); li.append(el('b', '', b.name), b.text); return li; }));
 }

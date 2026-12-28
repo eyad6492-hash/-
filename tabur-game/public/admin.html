@@ -11,7 +11,7 @@
 <h2>الأكثر نشاطاً</h2><div class="scroll"><table id="active"></table></div>
 <h2>نتائج موقوفة أو مرفوضة</h2><div class="scroll"><table id="checks"></table></div></div></main>
 <script type="module">
-const $=i=>document.getElementById(i),NAMES={travel:'مدى حركة البوكس',speedStart:'سرعة البداية',speedStep:'زيادة السرعة لكل بوكس',speedMax:'أقصى سرعة',perfect:'سماحية «مضبوط»',minWidth:'أقل عرض للبوكس',growEvery:'كم مضبوطة ترجّع الحجم',growBy:'مقدار رجوع الحجم',points:'نقاط البوكس',perfectBonus:'مكافأة المضبوط',comboStep:'زيادة التتابع',comboMax:'أقصى زيادة تتابع',stageEvery:'بوكسات المرحلة',stageBonus:'مكافأة المرحلة'};
+const $=i=>document.getElementById(i),NAMES={travel:'مدى حركة البوكس',speedStart:'سرعة البداية',speedStep:'زيادة السرعة لكل بوكس',speedMax:'أقصى سرعة',perfect:'سماحية «مضبوط»',minWidth:'أقل عرض للبوكس',growEvery:'كم مضبوطة عشان يكبر',growBy:'مقدار تكبير البوكس',points:'نقاط البوكس',perfectBonus:'مكافأة المضبوط',comboStep:'زيادة التتابع',comboMax:'أقصى زيادة تتابع',stageEvery:'بوكسات المرحلة',stageBonus:'مكافأة المرحلة'};
 let key='',d;const n=x=>Number(x||0).toLocaleString('en-US'),say=t=>$('msg').textContent=t;
 async function api(m,p,b){const r=await fetch('api/admin/'+p,{method:m,headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:b&&JSON.stringify(b)}),j=await r.json();if(!r.ok)throw Error(j.message);return j}
 const run=f=>async e=>{e?.preventDefault();try{await f();await load();say('تم')}catch(x){say(x.message)}};

@@ -8,8 +8,8 @@ export const DEFAULTS = {
   speedMax: 3.6,
   perfect: 0.04,       // misplacement still counted as exact
   minWidth: 0.035,     // a thinner slice than this cannot be stacked on
-  growEvery: 5,        // every N exact drops in a row give some width back
-  growBy: 0.08,
+  growEvery: 1,        // every N exact drops in a row the box grows, up to its full size
+  growBy: 0.05,
   points: 10,
   perfectBonus: 10,
   comboStep: 5,        // extra per exact drop in a row
