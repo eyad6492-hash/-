@@ -3,7 +3,7 @@
   "scripts": {
     "db:local": "wrangler d1 migrations apply DB --local -c wrangler.dev.jsonc",
     "dev": "wrangler dev --local -c wrangler.dev.jsonc",
-    "dev:test": "rm -rf .wrangler/test && wrangler d1 migrations apply DB --local -c wrangler.dev.jsonc --persist-to .wrangler/test && wrangler dev --local -c wrangler.dev.jsonc --persist-to .wrangler/test --var SMS_TOKEN:test --var SMS_SENDER:test --var SMS_URL:http://localhost:8799",
+    "dev:test": "rm -rf .wrangler/test && wrangler d1 migrations apply DB --local -c wrangler.dev.jsonc --persist-to .wrangler/test && wrangler dev --local -c wrangler.dev.jsonc --persist-to .wrangler/test",
     "test": "node tests/api.test.mjs",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
   },

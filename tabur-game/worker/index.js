@@ -16,9 +16,9 @@ const SAFE = {
 async function clean(env) {
   const now = Date.now(), q = (s, ...b) => env.DB.prepare(s).bind(...b);
   await env.DB.batch([
-    q('DELETE FROM user_sessions WHERE expires_at<?', now), q('DELETE FROM admin_sessions WHERE expires_at<?', now), q('DELETE FROM otp_codes WHERE expires_at<?', now), q('DELETE FROM rate_limits WHERE reset_at<?', now),
+    q('DELETE FROM user_sessions WHERE expires_at<?', now), q('DELETE FROM admin_sessions WHERE expires_at<?', now), q('DELETE FROM rate_limits WHERE reset_at<?', now),
     q("DELETE FROM game_sessions WHERE status='open' AND started_at<?", now - 2 * DAY), q('DELETE FROM security_events WHERE created_at<?', now - 180 * DAY),
-    q("DELETE FROM password_resets WHERE created_at<?", now - 180 * DAY), q('UPDATE password_requests SET phone=NULL WHERE user_id IS NULL AND closed_at<?', now - 30 * DAY),
+    q("DELETE FROM password_resets WHERE created_at<?", now - 180 * DAY), q('UPDATE password_requests SET phone=NULL, player_name=NULL, details=NULL WHERE user_id IS NULL AND closed_at<?', now - 30 * DAY),
   ]);
 }
 

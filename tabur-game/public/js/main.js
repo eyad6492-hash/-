@@ -38,7 +38,7 @@ async function start() {
   if (store.mode === 'server' && store.mustRegister()) { join(start); return; }
   busy = true; wake(); play.tap();
   try { ticket = await store.begin(); }
-  catch (e) { busy = false; if (['register', 'auth'].includes(e.code)) { if (e.code === 'auth') store.take(null); paint(); join(start); return; } pauseNote(e.message); return; }
+  catch (e) { busy = false; if (e.code === 'must_change') { store.refresh().then(greet, greet); return; } if (['register', 'auth'].includes(e.code)) { if (e.code === 'auth') store.take(null); paint(); join(start); return; } pauseNote(e.message); return; }
   busy = false; roundNo++; if (ticket) cfg = ticket.config;
   s = newRound(); drops = []; dropping = false;
   $('hudBoxes').textContent = $('hudScore').textContent = '0'; $('hudTotal').textContent = num(store.me().total);

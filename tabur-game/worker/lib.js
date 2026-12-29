@@ -46,9 +46,8 @@ export const clearLimit = (env, key) => env.DB.prepare('DELETE FROM rate_limits 
 export const setting = async (env, key) => JSON.parse((await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first('value')) || '{}');
 export const saveSetting = (env, key, v) => env.DB.prepare('INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2').bind(key, JSON.stringify(v));
 export const config = async env => ({ ...DEFAULTS, ...(await setting(env, 'config')) });
-export const PLATFORM = { otp: false, guests: false, contactName: '', contactEmail: '', contactPhone: '' };
-export const platform = async env => ({ ...PLATFORM, ...(await setting(env, 'platform')) });
-export const smsReady = env => !!(env.SMS_TOKEN && env.SMS_SENDER);
+export const PLATFORM = { guests: false, contactName: '', contactEmail: '', contactPhone: '' };
+export const platform = async env => { const { otp, ...p } = await setting(env, 'platform'); return { ...PLATFORM, ...p }; };   // otp: a switch that older settings may still hold
 
 // Start of the current day, week (from Sunday) or month in Riyadh
 export function since(range, now = Date.now()) {
