@@ -2,14 +2,15 @@
   "name": "tabur-game",
   "main": "worker/index.js",
   "compatibility_date": "2025-09-01",
-  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/", "/api/*", "/admin*", "/register*", "/leaderboard*", "/profile*", "/privacy*", "/terms*"] },
-  "d1_databases": [{ "binding": "DB", "database_name": "tabur-game-db", "database_id": "REPLACE_AFTER_CREATE", "migrations_dir": "migrations" }],
+  // The files of public/ travel inside the Worker (see tools/embed.mjs)
+  "build": { "command": "node tools/embed.mjs", "watch_dir": "public" },
+  "rules": [{ "type": "Data", "globs": ["**/*.bin"], "fallthrough": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "tabur-game-db", "database_id": "fbca5329-610d-4f29-ac13-904771d8b92d", "migrations_dir": "migrations" }],
   // The only public address. Cloudflare makes the DNS records and the certificate for both names.
   "routes": [{ "pattern": "taburbox.com", "custom_domain": true }, { "pattern": "www.taburbox.com", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
   "vars": { "APP_ORIGIN": "https://taburbox.com" },
-  "triggers": { "crons": ["17 0 * * *"] },
   "observability": { "enabled": true }
   // Secrets, never in this file: APP_SECRET (32+ characters), SETUP_TOKEN (16+), and later SMS_TOKEN and SMS_SENDER
 }

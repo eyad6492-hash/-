@@ -1,0 +1,1 @@
+try{let e=await fetch("api/config"),{contact:t}=await e.json();t?.name&&(document.getElementById("who").textContent=[t.name,t.email,t.phone].filter(Boolean).join(" – "))}catch{}

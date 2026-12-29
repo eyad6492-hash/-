@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>إدارة لعبة طابور</title>
+<link rel="icon" href="/img/icon.png"><link rel="stylesheet" href="/admin.3c1022dc6659.css"></head>
+<body data-view="wait">
+<section id="gate"><img src="/img/logo.png" alt="طابور" width="190" height="82"><h1>إدارة اللعبة</h1><form id="gateForm"></form><p class="say" id="gateNote" role="status"></p></section>
+<header id="bar"><button id="menuBtn" aria-label="القائمة" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" width="24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><b id="barTitle"></b></header>
+<nav id="side" aria-label="أقسام الإدارة"><img src="/img/logo.png" alt="طابور" width="150" height="65"><div id="links"></div><div id="who"></div></nav><div id="shade"></div>
+<main id="main" tabindex="-1"></main>
+<dialog id="box"></dialog><div id="toast" role="status"></div><div id="tip" aria-hidden="true"></div>
+<script type="module" src="/js/admin.964c206fefff.js"></script></body></html>

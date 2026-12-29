@@ -20,11 +20,12 @@
 الاختبارات: `npm run dev:test` في نافذة، ثم `npm test` في نافذة ثانية. وللواجهات أعد تشغيل `dev:test` ثم `node tests/ui.test.cjs` (يحتاج Playwright).
 
 ## النشر
-1. أضف `taburbox.com` إلى حساب Cloudflare وغيّر خوادم الأسماء عند مسجّل الدومين إلى الخادمين اللذين يعطيهما Cloudflare.
-2. `npx wrangler d1 create tabur-game-db` وضع المعرّف في `wrangler.jsonc`.
-3. `npm run deploy`، ثم `npx wrangler secret put APP_SECRET` و`npx wrangler secret put SETUP_TOKEN`. لا تغيّر `APP_SECRET` بعد الإطلاق، لأن الجلسات ورموز الاسترجاع وكلمات المرور مرتبطة به. ينشئ Cloudflare سجلات DNS وشهادة HTTPS للدومين و`www`.
-4. افتح `/admin` وأنشئ الحساب الرئيسي برمز `SETUP_TOKEN`، ثم احذفه: `npx wrangler secret delete SETUP_TOKEN`.
-5. أكمل بيانات جهة التواصل من الإعدادات، وراجع نص الخصوصية والشروط مع مختص.
+الموقع منشور على `https://taburbox.com`، وقاعدته `tabur-game-db` في أوروبا الشرقية. للتحديث: `npm run deploy` (يحتاج مفتاح Cloudflare بصلاحيات Workers Scripts وD1).
+
+- `tools/embed.mjs` يعمل تلقائياً قبل كل تشغيل ونشر، ويضم ملفات `public/` داخل الخادم.
+- الأسرار `APP_SECRET` و`SETUP_TOKEN` محفوظة في Cloudflare فقط. لا تغيّر `APP_SECRET`، لأن الجلسات ورموز الاسترجاع وكلمات المرور مرتبطة به.
+- بعد إنشاء الحساب الرئيسي في `/admin` احذف رمز التجهيز: `npx wrangler secret delete SETUP_TOKEN`.
+- الباقة المجانية: 100 ألف طلب في اليوم.
 
 ## رمز التحقق SMS
 غير مفعّل حتى يُربط مزود. الدعم جاهز لـTaqnyat: أضف السرّين `SMS_TOKEN` و`SMS_SENDER` ثم فعّله من الإعدادات. بدون ذلك تُفحص صيغة الرقم فقط، والدخول من جهاز آخر يكون بالجوال مع رمز الاسترجاع.
