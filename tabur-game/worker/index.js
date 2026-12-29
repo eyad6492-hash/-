@@ -11,7 +11,7 @@ const SAFE = {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url), home = new URL(env.APP_ORIGIN), local = ['localhost', '127.0.0.1'].includes(url.hostname);
-    // One official address: www and plain http go to https://tabur.game
+    // One official address: www and plain http go to https://taburbox.com
     if (!local && (url.hostname === 'www.' + home.hostname || url.protocol === 'http:')) return Response.redirect(home.origin + url.pathname + url.search, 301);
     if (/^\/(register|leaderboard|profile|admin|privacy|terms)\/$/.test(url.pathname)) return Response.redirect(url.origin + url.pathname.slice(0, -1) + url.search, 301);
     if (url.pathname.startsWith('/api/')) {

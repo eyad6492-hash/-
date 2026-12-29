@@ -17,7 +17,7 @@ export async function connect() {
   try {
     info = await call('GET', 'config'); mode = 'server'; data.server = true;
     await refresh(); flush(); return info;
-  } catch { mode = data.server || /(^|\.)tabur\.game$/.test(location.hostname) ? 'down' : 'preview'; return null; }
+  } catch { mode = data.server || /(^|\.)taburbox\.com$/.test(location.hostname) ? 'down' : 'preview'; return null; }
 }
 export async function refresh() { try { take((await call('GET', 'me')).player); } catch (e) { if (e.code !== 'auth') throw e; take(null); } }
 
