@@ -1,9 +1,12 @@
 import { json, Fail, fail, DAY } from './lib.js';
-import { routes } from './player.js';
+import { routes as playing } from './player.js';
+import { routes as recovery } from './recovery.js';
 import { handle } from './admin.js';
 import { serve } from './files.js';
 
-const PAGES = { '/register': '/', '/leaderboard': '/', '/profile': '/' };
+export { Vault } from './vault.js';
+const routes = { ...playing, ...recovery };
+const PAGES = { '/register': '/', '/login': '/', '/forgot-password': '/', '/reset-password': '/', '/request-help': '/', '/request-status': '/', '/admin/password-requests': '/admin', '/leaderboard': '/', '/profile': '/' };
 const SAFE = {
   'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
@@ -15,6 +18,7 @@ async function clean(env) {
   await env.DB.batch([
     q('DELETE FROM user_sessions WHERE expires_at<?', now), q('DELETE FROM admin_sessions WHERE expires_at<?', now), q('DELETE FROM otp_codes WHERE expires_at<?', now), q('DELETE FROM rate_limits WHERE reset_at<?', now),
     q("DELETE FROM game_sessions WHERE status='open' AND started_at<?", now - 2 * DAY), q('DELETE FROM security_events WHERE created_at<?', now - 180 * DAY),
+    q("DELETE FROM password_resets WHERE created_at<?", now - 180 * DAY), q('UPDATE password_requests SET phone=NULL WHERE user_id IS NULL AND closed_at<?', now - 30 * DAY),
   ]);
 }
 
@@ -23,7 +27,7 @@ export default {
     const url = new URL(req.url), home = new URL(env.APP_ORIGIN), local = ['localhost', '127.0.0.1'].includes(url.hostname);
     // One official address: www and plain http go to https://taburbox.com
     if (!local && (url.hostname === 'www.' + home.hostname || url.protocol === 'http:')) return Response.redirect(home.origin + url.pathname + url.search, 301);
-    if (/^\/(register|leaderboard|profile|admin|privacy|terms)\/$/.test(url.pathname)) return Response.redirect(url.origin + url.pathname.slice(0, -1) + url.search, 301);
+    if (/^\/(register|login|forgot-password|reset-password|request-help|request-status|leaderboard|profile|admin|admin\/password-requests|privacy|terms)\/$/.test(url.pathname)) return Response.redirect(url.origin + url.pathname.slice(0, -1) + url.search, 301);
     if (url.pathname.startsWith('/api/')) {
       if (Math.random() < .01) ctx.waitUntil(clean(env).catch(e => console.error(e.message)));
       try {
@@ -31,7 +35,7 @@ export default {
         if (req.method !== 'GET' && req.headers.get('origin') !== url.origin) fail(403, 'origin', 'طلب غير مسموح');
         if (url.pathname.startsWith('/api/admin/')) return await handle(req, env, url);
         const f = Object.hasOwn(routes, `${req.method} ${url.pathname}`) ? routes[`${req.method} ${url.pathname}`] : fail(404, 'path', 'غير موجود');
-        return await f(req, env, url);
+        return await f(req, env, url, ctx);
       } catch (e) {
         if (e instanceof Fail) return json({ error: e.code, message: e.message, ...e.extra }, e.status);
         console.error(e.stack || e); return json({ error: 'server', message: 'صار خطأ، حاول مرة ثانية' }, 500);

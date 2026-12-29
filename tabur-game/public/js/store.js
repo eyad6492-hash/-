@@ -11,7 +11,7 @@ export async function call(method, path, body, ms = 9000) {
   const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.message || 'صار خطأ'), { code: j.error, fields: j.fields }); return j;
 }
 export const post = (path, body = {}) => call('POST', path, body);
-export const take = p => { data.cache = p; save(); };
+export const take = p => { data.cache = p; if (p?.registered) data.known = true; save(); };
 
 export async function connect() {
   try {

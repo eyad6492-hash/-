@@ -16,14 +16,11 @@ export async function seal(env, s) {
 export function same(a, b) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
 export function code(n) { const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = []; while (r.length < n) for (const x of crypto.getRandomValues(new Uint8Array(32))) if (x < 248 && r.length < n) r.push(abc[x % 31]); return r.join(''); }
 
-// Passwords: salted PBKDF2 at the most rounds Workers allows, over a value keyed with APP_SECRET
-async function derive(env, pass, salt, n) {
-  const k = await crypto.subtle.importKey('raw', enc.encode(await seal(env, 'password:' + pass)), 'PBKDF2', false, ['deriveBits']);
-  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: n }, k, 256));
-}
-export async function hashPassword(env, pass) { const salt = random(16); return `pbkdf2$100000$${salt}$${await derive(env, pass, salt, 100000)}`; }
-export async function checkPassword(env, pass, stored) { const [, n, salt, h] = stored.split('$'); return same(await derive(env, pass, salt, +n), h); }
-export const NOBODY = 'pbkdf2$100000$00000000000000000000000000000000$' + '0'.repeat(64);   // same work for an unknown username
+// Passwords go to one of a few Argon2id workers (see vault.js)
+const vault = env => env.VAULT.get(env.VAULT.idFromName('v' + crypto.getRandomValues(new Uint8Array(1))[0] % 8));
+export const hashPassword = (env, pass) => vault(env).hash(pass);
+export const checkPassword = (env, pass, stored) => vault(env).check(pass, stored || '');
+export const oldHash = s => !s.startsWith('argon2id$');
 
 export async function body(req) {
   if (!(req.headers.get('content-type') || '').includes('application/json')) fail(415, 'type', 'طلب غير صحيح');

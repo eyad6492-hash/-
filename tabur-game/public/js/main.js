@@ -3,7 +3,7 @@ import { createScene } from './scene.js';
 import { play, wake, rest, setMusic, sound } from './audio.js';
 import * as store from './store.js';
 import { $, num, el, copy } from './ui.js';
-import { initAccount, openAccount, join, invite } from './account.js';
+import { initAccount, openAccount, join, enterBy, greet, JOIN_PATHS, invite } from './account.js';
 import { initBoard, openBoard } from './board.js';
 
 let cfg = DEFAULTS, scene, s = newRound(), drops = [], ticket = null, net, t = 0, live = false, screen = 'load', dropping = false, busy = false, roundNo = 0;
@@ -110,9 +110,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) rest(
 addEventListener('online', async () => { if (await store.connect()) { store.prepare(); if (screen === 'home') paint(); } });
 
 // The official addresses /register, /leaderboard and /profile open the matching panel
-const VIEWS = { '/register': () => store.me().registered ? openAccount() : join(), '/leaderboard': openBoard, '/profile': () => openAccount() };
-function route() { document.querySelectorAll('dialog[open]').forEach(d => d.close()); if (screen === 'home') VIEWS[location.pathname.replace(/\/$/, '')]?.(); }
-for (const [id, path] of [['joinBox', '/register'], ['boardBox', '/leaderboard'], ['playerBox', '/profile']]) new MutationObserver(() => { if (store.mode !== 'server') return; const to = $(id).open ? path : '/'; if (location.pathname !== to && ($(id).open || location.pathname === path)) history.replaceState(null, '', to); }).observe($(id), { attributeFilter: ['open'] });
+const VIEWS = { ...Object.fromEntries(Object.entries(JOIN_PATHS).map(([k, path]) => [path, () => enterBy(k)])), '/leaderboard': openBoard, '/profile': () => openAccount() };
+function route() { document.querySelectorAll('dialog[open]').forEach(d => d.close()); if (screen === 'home') (VIEWS[location.pathname.replace(/\/$/, '')] || greet)(); }
+for (const [id, paths] of [['joinBox', Object.values(JOIN_PATHS)], ['boardBox', ['/leaderboard']], ['playerBox', ['/profile']]]) new MutationObserver(() => { if (store.mode !== 'server') return; const to = $(id).open ? $(id).dataset.path || paths[0] : '/'; if (location.pathname !== to && ($(id).open || paths.includes(location.pathname))) history.replaceState(null, '', to); }).observe($(id), { attributeFilter: ['open', 'data-path'] });
+addEventListener('hashchange', () => { if (location.pathname === '/reset-password' && location.hash.length > 1) route(); });
 
 // One clock drives both the box you see and the time sent to the server. A hidden tab pauses it.
 let prev = 0, slow = 0, seen = 0;

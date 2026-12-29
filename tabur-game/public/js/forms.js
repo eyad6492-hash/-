@@ -18,3 +18,9 @@ export function text(v, min, max) {
   return n >= min && n <= max ? s : null;
 }
 export const fullName = v => { const s = text(v, 5, 60); return s && /^[\p{L}\p{M}'’. -]+$/u.test(s) && s.includes(' ') ? s : null; };
+// Says what is wrong with a new password, or nothing
+export function passwordProblem(p, ph) {
+  const s = String(p ?? ''), n = [...s].length, d = digits(s).replace(/\D/g, '');
+  if (n < 8) return 'كلمة المرور لازم تكون 8 أحرف أو أكثر'; if (n > 128) return 'كلمة المرور طويلة جداً';
+  if (new Set(s).size < 3 || /^(0?123456789?0?|87654321|password\d*|qwerty\w*|abc12345|a1234567)$/i.test(digits(s)) || (ph && d.length >= 8 && ph.endsWith(d.slice(-9)))) return 'كلمة المرور سهلة التخمين، اختر غيرها'; return null;
+}

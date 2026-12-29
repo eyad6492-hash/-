@@ -9,6 +9,9 @@
   // For work on this computer only: the same as wrangler.jsonc without the public address.
   "workers_dev": false,
   "preview_urls": false,
+  // Password hashing runs here (worker/vault.js). Nothing is stored in it.
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
   "vars": { "APP_ORIGIN": "https://taburbox.com" },
   "observability": { "enabled": true }
   // Secrets, never in this file: APP_SECRET (32+ characters), SETUP_TOKEN (16+), and later SMS_TOKEN and SMS_SENDER

@@ -7,5 +7,6 @@
     "test": "node tests/api.test.mjs",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
   },
+  "dependencies": { "argon2id": "1.0.1" },
   "devDependencies": { "esbuild": "0.28.2", "wrangler": "4.167.0" }
 }
