@@ -127,6 +127,9 @@ function loop(now) {
 try {
   initAccount(() => { if (screen === 'home') paint(); }); initBoard(); net = store.connect(); scene = await createScene($('view'), k => { $('loadBar').style.width = k * 100 + '%'; });
   requestAnimationFrame(now => { prev = now; loop(now); }); paint(); show('home');
-  const c = await net; if (c) { cfg = c.config; if (screen === 'home') paint(); store.prepare(); route(); } else if (screen === 'home') paint();
+  let c = await net; if (!c) paint();
+  // A weak connection at the start must not lose the page that was asked for
+  for (let i = 1; !c && store.mode === 'down' && screen === 'home' && i < 6; i++) { await new Promise(k => setTimeout(k, 1000 * i)); net = store.connect(); c = await net; }
+  if (c) { cfg = c.config; if (screen === 'home') paint(); store.prepare(); route(); } else if (screen === 'home') paint();
   window.__game = { state: () => ({ screen, t, live, s, ms: slow, ...scene.info() }), cfg: () => cfg };
 } catch (e) { console.error(e); $('loadText').textContent = 'جهازك ما قدر يشغّل الرسوم ثلاثية الأبعاد. جرّب متصفح ثاني.'; }
