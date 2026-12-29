@@ -9,11 +9,11 @@ function canvas(w, h, draw) {
 }
 // What shows where a box is sliced: board edges, three drawers, sandwiches in Tabur's lined paper.
 const cutaway = () => canvas(512, 330, g => {
-  g.fillStyle = '#c79a6b'; g.fillRect(0, 0, 512, 330);
+  g.fillStyle = '#000000'; g.fillRect(0, 0, 512, 330);
   for (let k = 0; k < 3; k++) {
     const y = 9 + k * 106;
     g.fillStyle = '#3f8b8e'; g.fillRect(9, y, 494, 100);
-    g.fillStyle = '#d9b48a'; g.fillRect(9, y + 93, 494, 7);
+    g.fillStyle = '#000000'; g.fillRect(9, y + 93, 494, 7);
     const s = g.createLinearGradient(0, y + 14, 0, y + 93);
     s.addColorStop(0, '#dfe9e8'); s.addColorStop(.3, '#fff'); s.addColorStop(1, '#bccfce'); g.fillStyle = s;
     g.save(); g.beginPath(); g.roundRect(20, y + 14, 472, 79, 34); g.fill(); g.clip();
@@ -95,7 +95,7 @@ export async function createScene(el, onProgress = () => {}) {
   // Paper bits and the ring for an exact drop
   const COUNT = 130, bits = new THREE.InstancedMesh(new THREE.PlaneGeometry(.055, .085), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), COUNT), B = [], o = new THREE.Object3D();
   bits.frustumCulled = false; bits.visible = false; scene.add(bits);
-  ['#8fcfcd', '#f3d3c6', '#4a301e', '#ffffff', '#c0303a'].forEach((c, k, a) => { for (let i = k; i < COUNT; i += a.length) bits.setColorAt(i, new THREE.Color(c)); });
+  ['#8fcfcd', '#f3d3c6', '#000000', '#ffffff', '#c0303a'].forEach((c, k, a) => { for (let i = k; i < COUNT; i += a.length) bits.setColorAt(i, new THREE.Color(c)); });
   const rings = [];
   function ring(w, x, y, k) {
     const s = new THREE.Shape(), a = w / 2 + .02, b = DEPTH / 2 + .02, t = .035; s.moveTo(-a - t, -b - t); s.lineTo(a + t, -b - t); s.lineTo(a + t, b + t); s.lineTo(-a - t, b + t);
