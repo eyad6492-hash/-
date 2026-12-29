@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 export const H = .64, DEPTH = .98;            // real proportions of the box, 1 = its width
 const TAU = Math.PI * 2, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const lerp = (a, b, k) => a + (b - a) * k;
