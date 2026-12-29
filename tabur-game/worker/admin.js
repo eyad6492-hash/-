@@ -151,7 +151,7 @@ export const routes = {
   'GET /api/admin/requests': ['resets.view', async (req, env, url, me) => {
     const q = text(url.searchParams.get('q'), 1, 60), st = url.searchParams.get('status'), page = Math.max(0, parseInt(url.searchParams.get('page')) || 0), w = ['1'], v = [];
     if (STATES.includes(st)) { w.push('r.status=?'); v.push(st); } else if (st === 'open') w.push("r.status IN ('new','review','approved')");
-    if (q) { const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%', num = q.replace(/\D/g, '').replace(/^(00966|966|0)/, ''), seen = me.perms.includes('players.phones') && num.length >= 3; w.push(`(u.name LIKE ? ESCAPE '\\' OR r.ref LIKE ? ESCAPE '\\'${seen ? ' OR r.phone LIKE ?' : ''})`); v.push(like, like); if (seen) v.push('%' + num + '%'); }
+    if (q) { const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%', num = /[a-z]/i.test(q) ? '' : q.replace(/\D/g, '').replace(/^(00966|966|0)/, ''), seen = me.perms.includes('players.phones') && num.length >= 3; w.push(`(u.name LIKE ? ESCAPE '\\' OR r.ref LIKE ? ESCAPE '\\'${seen ? ' OR r.phone LIKE ?' : ''})`); v.push(like, like); if (seen) v.push('%' + num + '%'); }
     const from = `FROM password_requests r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN admins a ON a.id=r.admin_id WHERE ${w.join(' AND ')}`;
     const [n, rows] = await Promise.all([one(env, 'SELECT COUNT(*) n ' + from, ...v), all(env, `SELECT r.*, u.name, u.city, a.name admin ${from} ORDER BY r.status IN ('new','review','approved') DESC, r.id DESC LIMIT 25 OFFSET ${page * 25}`, ...v)]);
     return json({ count: n.n, page, rows: rows.map(r => ask(me, r)) });

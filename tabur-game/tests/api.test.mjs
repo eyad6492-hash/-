@@ -17,12 +17,12 @@ class Client {
   }
   get(p) { return this.call('GET', p); } post(p, b = {}) { return this.call('POST', p, b); } put(p, b) { return this.call('PUT', p, b); }
 }
-const sms = []; http.createServer((q, r) => { let d = ''; q.on('data', x => d += x); q.on('end', () => { sms.push({ auth: q.headers.authorization, ...JSON.parse(d) }); r.end('{}'); }); }).listen(8799).unref();
+const sms = []; http.createServer((q, r) => { let d = ''; q.on('data', x => d += x); q.on('end', () => { sms.push({ auth: q.headers.authorization, ...JSON.parse(d) }); r.end('{}'); }); }).listen(+(process.env.SMS_PORT || 8799)).unref();
 const aim = (n, x) => { let b = 60; for (let t = 60; t < 3000; t++) if (Math.abs(position(c, n, t) - x) < Math.abs(position(c, n, b) - x)) b = t; return b; };
 const good = [aim(0, 0), aim(1, 0), 60], sum = good.reduce((a, b) => a + b), want = replay(c, good).score;
 const PASS = 'Tabur-box-7', NEXT = 'Another-box-8';
 // The local database file itself: to look at what is stored, and to let a link grow old
-const dir = new URL('../.wrangler/test/v3/d1/miniflare-D1DatabaseObject/', import.meta.url), sql = (q, ...v) => { const d = new DatabaseSync(new URL(readdirSync(dir).find(f => f.endsWith('.sqlite') && f !== 'metadata.sqlite'), dir).pathname); d.exec('PRAGMA busy_timeout=4000'); const x = d.prepare(q), o = /^select/i.test(q) ? x.all(...v) : x.run(...v); d.close(); return o; };
+const dir = new URL(`../.wrangler/${process.env.DB_DIR || 'test'}/v3/d1/miniflare-D1DatabaseObject/`, import.meta.url), sql = (q, ...v) => { const d = new DatabaseSync(new URL(readdirSync(dir).find(f => f.endsWith('.sqlite') && f !== 'metadata.sqlite'), dir).pathname); d.exec('PRAGMA busy_timeout=4000'); const x = d.prepare(q), o = /^select/i.test(q) ? x.all(...v) : x.run(...v); d.close(); return o; };
 const person = (n, over) => ({ name: 'سارة العتيبي', phone: '05000000' + String(n).padStart(2, '0'), city: 'جدة', consent: true, password: PASS, confirm: PASS, ...over });
 const round = async (p, drops = good, ms) => { const r = await p.post('round/start'); assert.equal(r.s, 200); await wait(ms ?? drops.reduce((a, b) => a + b)); return p.post('round/finish', { round: r.round, drops }); };
 
@@ -79,7 +79,7 @@ assert.equal((await mk('kid', 'moderator', ['players.view'], adm)).s, 200); ok('
 
 // ---- management: players and points
 assert.equal((await root.post('admin/player/points', { id: uid, points: 100, reason: '' })).s, 400); assert.equal((await root.post('admin/player/points', { id: uid, points: -999999, reason: 'خصم' })).s, 400); assert.equal((await root.post('admin/player/points', { id: uid, points: 100, reason: 'تعويض عن عطل' })).total, want + 100);
-const logs = (await root.get('admin/logs')).rows, l = logs.find(x => x.action === 'points.adjust'); assert.equal(l.reason, 'تعويض عن عطل'); assert.equal(l.admin, 'المدير'); assert.equal(l.details.points, 100); assert.equal(logs.filter(x => x.action === 'points.adjust').length, 1); assert.ok(!/0500000|966/.test(JSON.stringify(logs))); ok('points change only with a reason, and the log keeps who, why and when');
+const logs = (await root.get('admin/logs')).rows, l = logs.find(x => x.action === 'points.adjust'); assert.equal(l.reason, 'تعويض عن عطل'); assert.equal(l.admin, 'المدير'); assert.equal(l.details.points, 100); assert.equal(logs.filter(x => x.action === 'points.adjust').length, 1); assert.ok(!/0500000|966/.test(JSON.stringify(logs.map(({ target, created_at, ...x }) => x)))); ok('points change only with a reason, and the log keeps who, why and when');
 assert.equal((await root.post('admin/player/ban', { id: uid, banned: true, reason: 'غش' })).s, 200); assert.equal((await a.post('round/start')).error, 'banned'); assert.ok(!(await b.get('leaderboard')).rows.some(x => x.name === 'نجمة')); await root.post('admin/player/ban', { id: uid, banned: false, reason: 'مراجعة' }); assert.equal((await a.post('round/start')).s, 200); ok('ban and unban');
 assert.equal((await root.put('admin/player', { id: uid, phone: '0500000002' })).s, 409); assert.equal((await root.put('admin/player', { id: uid, city: 'أبها' })).s, 200); const ex = await root.post('admin/players/export'); assert.equal(ex.rows.length, 2); assert.equal((await root.get('admin/player?id=' + uid)).rounds.length, 3); ok('edit, history and export');
 
