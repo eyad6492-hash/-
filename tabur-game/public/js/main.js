@@ -86,7 +86,7 @@ async function finish() {
 }
 
 async function share() {
-  const text = `كدّست ${num(s.boxes)} بوكس وجبت ${num(s.score)} نقطة في لعبة طابور! تقدر تكسر رقمي؟`, url = invite();
+  const text = `جمعت ${num(s.boxes)} بوكس وجبت ${num(s.score)} نقطة في لعبة طابور! تقدر تكسر رقمي؟`, url = invite();
   try { if (navigator.share) { await navigator.share({ title: 'لعبة طابور', text, ...(url && { url }) }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   $('overNote').textContent = await copy((text + '\n' + url).trim()) ? 'انسخت النتيجة، الصقها لأصحابك' : 'المتصفح منع النسخ';
 }

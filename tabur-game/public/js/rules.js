@@ -25,10 +25,10 @@ export const DEFAULTS = {
 };
 
 export const BADGES = [
-  { id: 'h10', name: 'أول طابور', text: 'كدّس 10 بوكسات', ok: r => r.boxes >= 10 },
-  { id: 'h20', name: 'طابور طويل', text: 'كدّس 20 بوكس', ok: r => r.boxes >= 20 },
-  { id: 'h35', name: 'برج المقصف', text: 'كدّس 35 بوكس', ok: r => r.boxes >= 35 },
-  { id: 'h50', name: 'فوق السحاب', text: 'كدّس 50 بوكس', ok: r => r.boxes >= 50 },
+  { id: 'h10', name: 'أول طابور', text: 'اجمع 10 بوكسات', ok: r => r.boxes >= 10 },
+  { id: 'h20', name: 'طابور طويل', text: 'اجمع 20 بوكس', ok: r => r.boxes >= 20 },
+  { id: 'h35', name: 'برج المقصف', text: 'اجمع 35 بوكس', ok: r => r.boxes >= 35 },
+  { id: 'h50', name: 'فوق السحاب', text: 'اجمع 50 بوكس', ok: r => r.boxes >= 50 },
   { id: 'c3', name: 'يد ثابتة', text: '3 مضبوطة ورا بعض', ok: r => r.bestCombo >= 3 },
   { id: 'c7', name: 'عين صقر', text: '7 مضبوطة ورا بعض', ok: r => r.bestCombo >= 7 },
 ];
