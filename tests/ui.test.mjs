@@ -4,6 +4,7 @@
 import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { startRunwayMock } from './runway-mock.mjs';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 
@@ -11,7 +12,8 @@ const PORT = 8798, BASE = `http://localhost:${PORT}`, STATE = '.wrangler/ui-stat
 const SETUP = 'ui-setup-token-123456';
 fs.rmSync(STATE, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
 execSync(`npx wrangler d1 migrations apply DB --local --persist-to ${STATE}`, { stdio: 'ignore' });
-const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', `SETUP_TOKEN:${SETUP}`, '--var', `VAULT_KEY:${Buffer.alloc(32, 3).toString('base64')}`], { stdio: 'ignore', detached: true });
+const runway = await startRunwayMock(8796);
+const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', `SETUP_TOKEN:${SETUP}`, '--var', `VAULT_KEY:${Buffer.alloc(32, 3).toString('base64')}`, '--var', 'RUNWAYML_API_SECRET:key_test', '--var', 'RUNWAYML_BASE_URL:http://localhost:8796'], { stdio: 'ignore', detached: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; i < 60; i++) { try { if ((await fetch(BASE + '/api/auth/status')).ok) break; } catch {} await wait(500); }
 
@@ -341,6 +343,20 @@ try {
     if (st.client.status !== 'active' || st.client.sub.status !== 'active' || st.freezes[0].unfreeze_mode !== 'manual' || !st.freezes[0].unfrozen_at) errors.push('[freeze] unfreeze-now failed: ' + JSON.stringify({ s: st.client.status, f: st.freezes[0] }));
     await page.goto(`${BASE}/#/clients/${cid}?tab=subscription`); await wait(1000); await shot('144-freeze-history');
     if (!(await page.textContent('#main')).includes('قبل التاريخ المتوقع')) errors.push('[freeze] history does not show early unfreeze');
+  }
+  // v2.4: product ad video — form, price, submit, wait, player (Runway is mocked)
+  {
+    await page.goto(`${BASE}/#/campaigns/demo_k1_0`); await page.waitForSelector('[data-new-ad]');
+    await page.click('[data-new-ad]'); await page.setInputFiles('.sheet [data-add]', 'public/img/avatar.jpg'); await page.waitForSelector('.sheet .thumb img');
+    if (!(await page.textContent('.sheet [data-cost]')).includes('$2.00')) errors.push('[ads] wrong price for 4s');
+    await page.selectOption('.sheet [name=duration]', '10');
+    if (!(await page.textContent('.sheet [data-submit]')).includes('$4.16')) errors.push('[ads] price did not follow the duration');
+    await page.fill('.sheet [name=concept]', 'إضاءة ليلية فاخرة'); await shot('150-ad-form');
+    await page.click('.sheet [data-submit]'); await page.waitForSelector('[data-ads] [role=status]'); await page.locator('[data-ads]').scrollIntoViewIfNeeded(); await shot('151-ad-running');
+    await page.waitForSelector('[data-ads] video', { timeout: 30000 }); await page.locator('[data-ads]').scrollIntoViewIfNeeded(); await wait(500); await shot('152-ad-done');
+    if (runway.creates.length !== 1 || !/^data:image\/jpeg;base64,/.test(runway.creates[0].body.productImages[0].uri)) errors.push('[ads] unexpected Runway request');
+    await page.click('[data-del-ad]'); await page.click('.sheet [data-ok]'); await wait(800);
+    if (await page.locator('[data-ads] video').count()) errors.push('[ads] delete failed');
   }
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });

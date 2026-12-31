@@ -3,15 +3,17 @@
 import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import { startRunwayMock, VIDEO } from './runway-mock.mjs';
 
 const PORT = 8799, BASE = `http://localhost:${PORT}`;
 const STATE = '.wrangler/test-state';
 const SETUP_TOKEN = 'test-setup-token-123456';
+const runway = await startRunwayMock(8797);
 const VAULT_KEY = Buffer.alloc(32, 7).toString('base64');
 
 fs.rmSync(STATE, { recursive: true, force: true });
 execSync(`npx wrangler d1 migrations apply DB --local --persist-to ${STATE}`, { stdio: 'ignore' });
-const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', 'TEST_CLOCK:1', '--var', `SETUP_TOKEN:${SETUP_TOKEN}`, '--var', `VAULT_KEY:${VAULT_KEY}`], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const dev = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', STATE, '--var', 'TEST_CLOCK:1', '--var', `SETUP_TOKEN:${SETUP_TOKEN}`, '--var', `VAULT_KEY:${VAULT_KEY}`, '--var', 'RUNWAYML_API_SECRET:key_test', '--var', 'RUNWAYML_BASE_URL:http://localhost:8797'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 let devLog = ''; dev.stdout.on('data', (d) => (devLog += d)); dev.stderr.on('data', (d) => (devLog += d));
 
 let FAKE_TODAY = null;  // simulated Saudi date (x-test-today), only honoured with TEST_CLOCK=1
@@ -1066,6 +1068,60 @@ async function main() {
     assert.equal((await subOf(oc)).next_due, addD(nd0, 9));
     FAKE_TODAY = null;
   });
+
+  console.log('\nفيديوهات إعلانية (Runway وهمي)');
+  {
+    const img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const k = ok(await owner('POST', '/api/campaigns', { client_id: clientId, name: 'حملة فيديو', platform: 'TikTok' }), 'k').id;
+    const mk = (o = {}) => ({ request_id: crypto.randomUUID(), images: [img], concept: 'إضاءة ليلية', product_info: 'عطر', ratio: '720:1280', duration: 5, audio: true, ...o });
+    let ad;
+    await test('الإرسال للمالك فقط ومع التحقق من المدخلات', async () => {
+      const n0 = runway.creates.length;
+      assert.equal((await anon('POST', `/api/campaigns/${k}/ads`, mk())).status, 401);
+      ok(await owner('POST', '/api/users', { username: 'adstaff', password: 'staff-pass-123', display_name: 'موظف', role: 'admin', permissions: ['campaigns.view', 'campaigns.edit'] }), 'user');
+      const s = client(); ok(await s('POST', '/api/auth/login', { username: 'adstaff', password: 'staff-pass-123' }), 'login');
+      assert.equal((await s('POST', `/api/campaigns/${k}/ads`, mk())).status, 403);
+      for (const bad of [{ images: [] }, { images: ['https://evil.example/x.png'] }, { duration: 3 }, { duration: 16 }, { ratio: '1:1' }, { ratio: 'toString' }]) assert.equal((await owner('POST', `/api/campaigns/${k}/ads`, mk(bad))).status, 400, JSON.stringify(bad));
+      assert.equal(runway.creates.length, n0, 'nothing reached Runway');
+    });
+    await test('إنشاء مرة واحدة حتى مع تكرار الإرسال', async () => {
+      const b = mk(), n0 = runway.creates.length;
+      ad = ok(await owner('POST', `/api/campaigns/${k}/ads`, b), 'ad').ad;
+      assert.equal(ad.status, 'running'); assert.equal(ad.credits, 236); assert.equal(ad.task_id, undefined);
+      const again = ok(await owner('POST', `/api/campaigns/${k}/ads`, b), 'again'); assert.equal(again.ad.id, ad.id);
+      assert.equal(runway.creates.length, n0 + 1);
+      const c = runway.creates.at(-1); assert.equal(c.auth, 'Bearer key_test'); assert.ok(c.version);
+      assert.deepEqual(c.body, { version: '2026-07', productImages: [{ uri: img }], productInfo: 'عطر', userConcept: 'إضاءة ليلية', ratio: '720:1280', duration: 5, audio: true });
+      assert.equal((await owner('DELETE', `/api/ads/${ad.id}`)).status, 409);
+    });
+    await test('فشل التنزيل مؤقتًا ثم الحفظ والتشغيل مع Range', async () => {
+      assert.equal(ok(await owner('GET', `/api/ads/${ad.id}`), 'p').ad.status, 'running');
+      runway.breakDownload = true; assert.equal(ok(await owner('GET', `/api/ads/${ad.id}`), 'p').ad.status, 'running'); runway.breakDownload = false;
+      const d = ok(await owner('GET', `/api/ads/${ad.id}`), 'p').ad; assert.equal(d.status, 'done'); assert.equal(d.size, VIDEO.length); assert.equal(d.credits, 230);
+      const full = await owner('GET', `/api/ads/${ad.id}/video`, undefined, true);
+      assert.equal(full.headers.get('content-type'), 'video/mp4'); assert.ok(VIDEO.equals(Buffer.from(await full.arrayBuffer())));
+      assert.equal((await anon('GET', `/api/ads/${ad.id}/video`)).status, 401);
+      const login = await fetch(BASE + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'mbcc' }, body: JSON.stringify({ username: 'owner', password: 'very-strong-pass' }) });
+      const cookie = login.headers.get('set-cookie').split(';')[0];
+      const range = async (r) => { const x = await fetch(`${BASE}/api/ads/${ad.id}/video`, { headers: { cookie, range: r } }); return { s: x.status, cr: x.headers.get('content-range'), b: Buffer.from(await x.arrayBuffer()) }; };
+      let r = await range('bytes=0-1'); assert.equal(r.s, 206); assert.equal(r.cr, 'bytes 0-1/3000000'); assert.ok(VIDEO.subarray(0, 2).equals(r.b));
+      r = await range('bytes=-10'); assert.ok(VIDEO.subarray(-10).equals(r.b));
+      const parts = []; let at = 0; while (at < VIDEO.length) { r = await range(`bytes=${at}-`); parts.push(r.b); at += r.b.length; } assert.ok(VIDEO.equals(Buffer.concat(parts)));
+      assert.equal((await range('bytes=3000000-')).s, 416);
+    });
+    await test('أخطاء Runway تظهر بوضوح دون إعادة إرسال', async () => {
+      runway.createStatus = 400; const n0 = runway.creates.length;
+      let a = ok(await owner('POST', `/api/campaigns/${k}/ads`, mk()), 'c').ad; assert.equal(a.status, 'failed'); assert.ok(a.error.includes('رصيد'));
+      runway.createStatus = 503; a = ok(await owner('POST', `/api/campaigns/${k}/ads`, mk()), 'c').ad; assert.equal(a.status, 'failed');
+      assert.equal(runway.creates.length, n0 + 2, 'no automatic retry'); runway.createStatus = 200;
+      runway.next = 'FAILED'; a = ok(await owner('POST', `/api/campaigns/${k}/ads`, mk()), 'c').ad;
+      await owner('GET', `/api/ads/${a.id}`); a = ok(await owner('GET', `/api/ads/${a.id}`), 'p').ad; assert.equal(a.status, 'failed'); assert.equal(a.credits, 0); runway.next = 'SUCCEEDED';
+    });
+    await test('حذف الحملة يحذف فيديوهاتها', async () => {
+      ok(await owner('DELETE', `/api/campaigns/${k}`), 'del');
+      assert.equal((await owner('GET', `/api/ads/${ad.id}`)).status, 404); assert.equal(ok(await owner('GET', `/api/campaigns/${k}/ads`), 'l').items.length, 0);
+    });
+  }
 
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
   await test('لوحة التحكم والرسوم', async () => {

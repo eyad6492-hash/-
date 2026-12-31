@@ -12,11 +12,12 @@ import { serveStatic } from './static.js';
 import { v11Routes, runDailyNotifications } from './routes/v11.js';
 import { fileRoutes, servePublicFile } from './routes/files.js';
 import { reviewRoutes } from './routes/review.js';
+import { adRoutes, finishPendingAds } from './routes/ads.js';
 
 const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/auth/webauthn/login-options', 'POST /api/auth/webauthn/login']);
 
 const table = [];
-for (const group of [authRoutes, userRoutes, clientRoutes, workRoutes, quoteVaultRoutes, systemRoutes, v11Routes, fileRoutes, reviewRoutes]) {
+for (const group of [authRoutes, userRoutes, clientRoutes, workRoutes, quoteVaultRoutes, systemRoutes, v11Routes, fileRoutes, reviewRoutes, adRoutes]) {
   for (const [key, handler] of Object.entries(group)) {
     const [method, path] = key.split(' ');
     const names = [];
@@ -70,6 +71,7 @@ export default {
       const n = await runDailyNotifications(ctx);
       console.log('daily notifications sent:', n);
     })());
+    ectx.waitUntil(finishPendingAds(env));
   },
   async fetch(req, env) {
     const url = new URL(req.url);

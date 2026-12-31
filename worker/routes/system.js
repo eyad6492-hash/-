@@ -1,3 +1,4 @@
+import { deleteAdsWhere } from './ads.js';
 import { HttpError, bad, dateOrNull, json, newId, nowISO, parseArr, readJson, reqStr, str } from '../lib/util.js';
 import { log, need, can, SETTINGS_DEFAULTS } from '../lib/context.js';
 import { loadClientsDerived } from '../lib/derive.js';
@@ -427,7 +428,7 @@ export const systemRoutes = {
   'POST /api/demo/clear': async (ctx) => {
     need(ctx, 'settings.manage');
     const db = ctx.env.DB;
-    const stmts = [db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM issued_files WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM review_round_items WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
+    const stmts = [...deleteAdsWhere(db, "client_id LIKE 'demo_%'"), db.prepare("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM trial_checks WHERE trial_id LIKE 'demo_%'"), db.prepare("DELETE FROM payment_receipts WHERE payment_id IN (SELECT id FROM payments WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM quick_checks WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM issued_file_chunks WHERE file_id IN (SELECT id FROM issued_files WHERE client_id LIKE 'demo_%')"), db.prepare("DELETE FROM issued_files WHERE client_id LIKE 'demo_%'"), db.prepare("DELETE FROM review_round_items WHERE client_id LIKE 'demo_%'"), ...DEMO_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE id LIKE 'demo_%'`))];
     stmts.push(db.prepare("DELETE FROM activity_log WHERE client_id LIKE 'demo_%'"));
     await db.batch(stmts);
     await log(ctx, 'حذف البيانات التجريبية', { entity: 'demo' });

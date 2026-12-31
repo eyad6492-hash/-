@@ -349,3 +349,9 @@ export const DUE_STATUS = { paid: 'مدفوع', partial: 'مدفوع جزئيً�
 // v2.1 — categories of issued files in the client archive
 export const FILE_KINDS = { performance: 'تقرير أداء إعلاني', views: 'تقرير مشاهدات', clicks: 'تقرير نقرات', sales: 'تقرير مبيعات', conversions: 'تقرير تحويلات', receipt: 'إيصال دفع', subscription: 'تقرير اشتراك', quote: 'عرض سعر', other: 'ملف آخر' };
 export const reportFileKind = (goal) => ({ views: 'views', clicks: 'clicks', traffic: 'clicks', sales: 'sales', whatsapp: 'conversions', conversions: 'conversions', messages: 'conversions', leads: 'conversions' })[goal] || 'performance';
+
+// ---------------- v2.4: product ad videos (Runway «Product Ad» recipe, 720p) ----------------
+export const AD_RATIOS = { '720:1280': 'طولي 9:16 (ستوري / ريلز / تيك توك)', '960:960': 'مربع 1:1', '834:1112': 'طولي 3:4', '1280:720': 'عرضي 16:9' };
+export const AD_MAX_IMAGES = 5, AD_MIN_SECONDS = 4, AD_MAX_SECONDS = 15;
+/** Published price: 200 credits for 4 seconds + 36 per extra second. 1 credit = $0.01. */
+export const adCredits = (seconds) => 200 + 36 * (seconds - 4);

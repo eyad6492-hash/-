@@ -1,3 +1,4 @@
+import { deleteAdsWhere } from './ads.js';
 import { bad, buildInsert, buildUpdate, dateOrNull, json, jsonArr, newId, notFound, nowISO, numOrNull, intOrNull, oneOf, parseArr, readJson, reqStr, str } from '../lib/util.js';
 import { log, need, can } from '../lib/context.js';
 import { addDays, addMonths } from '../lib/shim.js';
@@ -121,7 +122,7 @@ export const workRoutes = {
     need(ctx, 'campaigns.edit');
     const k = await ctx.env.DB.prepare('SELECT * FROM campaigns WHERE id = ?').bind(ctx.params.id).first();
     if (!k) throw notFound();
-    await ctx.env.DB.batch([ctx.env.DB.prepare('DELETE FROM campaign_snapshots WHERE campaign_id = ?').bind(k.id), ctx.env.DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(k.id)]);
+    await ctx.env.DB.batch([...deleteAdsWhere(ctx.env.DB, 'campaign_id = ?', k.id), ctx.env.DB.prepare('DELETE FROM campaign_snapshots WHERE campaign_id = ?').bind(k.id), ctx.env.DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(k.id)]);
     await log(ctx, 'حذف حملة', { entity: 'campaign', entity_id: k.id, client_id: k.client_id, details: k.name });
     return json({ ok: true });
   },

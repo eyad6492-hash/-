@@ -15,5 +15,8 @@
   },
   "devDependencies": {
     "wrangler": "4.167.0"
+  },
+  "dependencies": {
+    "@runwayml/sdk": "^4.32.0"
   }
 }

@@ -5,6 +5,7 @@ import { CAMPAIGN_STATUS, computeMetrics } from '../shared.js';
 import { campaignForm, snapshotForm } from '../forms.js';
 import { CAMP_BADGE } from './client.js';
 import { chart } from '../charts.js';
+import { mountAdVideos } from '../ad-videos.js';
 
 export default async function campaignPage(main, { id }, _q, stale) {
   const d = await get(`/api/campaigns/${id}`);
@@ -29,8 +30,10 @@ export default async function campaignPage(main, { id }, _q, stale) {
     <div class="section card"><div class="section-head"><h3>تاريخ أداء الحملة</h3><span class="muted small">${snaps.length} سجل</span></div>
       ${snaps.length > 1 ? html`${raw2(chart({ labels: snaps.map((s) => dateShort(s.date)), height: 180, series: [{ name: 'المصروف', values: snaps.map((s) => s.spend), color: '#f5b544', type: 'bar' }, { name: 'المبيعات', values: snaps.map((s) => s.sales), color: '#22c55e', type: 'bar' }, { name: 'ROAS', values: snaps.map((s) => computeMetrics(s).roas), color: '#ff2d78', type: 'line', axis: 'right', unit: 'x' }] }))}` : ''}
       <div class="list" style="margin-top:10px">${d.snapshots.length ? d.snapshots.map((s) => { const sm = computeMetrics(s); return html`<div class="item" style="cursor:default"><div class="it-body"><div class="it-title">${date(s.date)}</div><div class="it-sub">مصروف ${n(s.spend)} • مبيعات ${n(s.sales)} • طلبات ${n(s.orders)} • ROAS ${kpi.roas(sm.roas)}${s.note ? ' • ' + s.note : ''}</div></div>${can('campaigns.edit') ? html`<button class="icon-btn" data-del-snap="${s.id}">${icon('trash', 'sm')}</button>` : ''}</div>`; }) : empty('سجّل أداء الحملة دوريًا لمتابعة تطورها', 'activity')}</div></div>
+    <div class="section card" data-ads></div>
     <div class="section card"><div class="section-head"><h3>سجل التعديلات</h3></div>
       <div class="stack">${d.history.length ? d.history.map((h) => html`<div class="small" style="border-bottom:1px solid var(--border);padding:8px 0"><b>${h.action}</b> <span class="muted">• ${dateTime(h.created_at)} • ${h.user_name}</span><div class="xs muted" style="word-break:break-word">${h.details}</div></div>`) : html`<p class="muted small" style="margin:0">لا يوجد</p>`}</div></div>`);
+  mountAdVideos(main.querySelector('[data-ads]'), k);
   main.addEventListener('click', async (e) => {
     try {
       const s = e.target.closest('[data-status]');
