@@ -12,12 +12,13 @@ import { serveStatic } from './static.js';
 import { v11Routes, runDailyNotifications } from './routes/v11.js';
 import { fileRoutes, servePublicFile } from './routes/files.js';
 import { reviewRoutes } from './routes/review.js';
+import { connector, connectorRoutes } from './routes/connector.js';
 import { countingDB } from './lib/dbstats.js';
 
 const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/auth/webauthn/login-options', 'POST /api/auth/webauthn/login']);
 
 const table = [];
-for (const group of [authRoutes, userRoutes, clientRoutes, workRoutes, quoteVaultRoutes, systemRoutes, v11Routes, fileRoutes, reviewRoutes]) {
+for (const group of [authRoutes, userRoutes, clientRoutes, workRoutes, quoteVaultRoutes, systemRoutes, v11Routes, fileRoutes, reviewRoutes, connectorRoutes]) {
   for (const [key, handler] of Object.entries(group)) {
     const [method, path] = key.split(' ');
     const names = [];
@@ -75,6 +76,13 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     try {
+      const cr = env.DB ? await connector(req, env) : null;  // Claude connector: /mcp, /oauth/*, /.well-known/oauth-*
+      if (cr) {
+        const r = withHeaders(cr);
+        // the sign-in form ends with a redirect to Claude: browsers check that address against form-action too
+        if (r.headers.has('x-form-redirect')) { r.headers.delete('x-form-redirect'); r.headers.set('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai https://claude.com; frame-ancestors 'none'; base-uri 'none'"); }
+        return r;
+      }
       if (url.pathname.startsWith('/api/')) {
         const stats = { trips: 0, trace: env.TEST_CLOCK === '1' ? [] : null }, t0 = Date.now();  // trace: tests only
         const res = withHeaders(await handleApi(req, env.DB ? { ...env, DB: countingDB(env.DB, stats) } : env));

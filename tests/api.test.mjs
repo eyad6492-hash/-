@@ -1117,6 +1117,69 @@ async function main() {
   });
   await test('تصدير CSV', async () => { const r = await owner('GET', '/api/export/clients', undefined, true); assert.equal(r.status, 200); assert.ok((await r.text()).includes('متجر اختبار')); });
   await test('ترويسات الأمان', async () => { const r = await fetch(BASE + '/'); assert.ok(r.headers.get('content-security-policy')); assert.equal(r.headers.get('x-frame-options'), 'DENY'); });
+
+  console.log('\nموصّل Claude (قراءة فقط)');
+  {
+    const CB = 'https://claude.ai/api/mcp/auth_callback', RES = BASE + '/mcp', { createHash, randomBytes } = await import('node:crypto');
+    const post = (path, o, h = {}) => fetch(BASE + path, { method: 'POST', redirect: 'manual', body: new URLSearchParams(o), headers: { 'content-type': 'application/x-www-form-urlencoded', ...h } });
+    const pk = () => { const v = randomBytes(32).toString('base64url'); return { v, c: createHash('sha256').update(v).digest('base64url') }; };
+    const cid = 'claude_test', ask = (c, x = {}) => ({ response_type: 'code', client_id: cid, redirect_uri: CB, code_challenge: c, code_challenge_method: 'S256', state: 'st"1', scope: 'read', resource: RES, ...x });
+    const connect = async (u = 'owner', pw = 'very-strong-pass') => { const k = pk(), r = await post('/oauth/authorize', { ...ask(k.c), username: u, password: pw }); return { k, r, code: r.status === 303 ? new URL(r.headers.get('location')).searchParams.get('code') : null }; };
+    const swap = (code, v, x = {}) => post('/oauth/token', { grant_type: 'authorization_code', code, code_verifier: v, redirect_uri: CB, client_id: cid, ...x });
+    const mcp = async (tk, method, params, x = {}) => { const r = await fetch(RES, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(tk ? { authorization: 'Bearer ' + tk } : {}), ...x }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }); return { status: r.status, h: r.headers, d: await r.json().catch(() => null) }; };
+    const call = async (tk, name, args = {}) => { const r = await mcp(tk, 'tools/call', { name, arguments: args }); return { err: r.d.result?.isError || r.d.error, data: r.d.result?.isError ? r.d.result.content[0].text : r.d.result && JSON.parse(r.d.result.content[0].text), raw: JSON.stringify(r.d) }; };
+    let tk, rt;
+    await test('بيانات الاكتشاف وطلب الدخول', async () => {
+      const r = await mcp(null, 'tools/list'); assert.equal(r.status, 401); const m = await (await fetch(/resource_metadata="([^"]+)"/.exec(r.h.get('www-authenticate'))[1])).json(); assert.equal(m.resource, RES);
+      const a = await (await fetch(BASE + '/.well-known/oauth-authorization-server')).json(); assert.deepEqual(a.code_challenge_methods_supported, ['S256']); assert.equal(a.token_endpoint, BASE + '/oauth/token');
+    });
+    await test('التسجيل يقبل عناوين Claude فقط', async () => {
+      const g = (u) => fetch(BASE + '/oauth/register', { method: 'POST', body: JSON.stringify({ redirect_uris: [u] }) }); assert.equal((await g(CB)).status, 201); for (const u of ['https://evil.example/cb', 'https://claude.ai.evil.com/api/mcp/auth_callback', CB + '/../x']) assert.equal((await g(u)).status, 400);
+    });
+    await test('صفحة الموافقة: لا إعادة توجيه لعنوان غريب، ولا حقن HTML', async () => {
+      const g = (o) => fetch(BASE + '/oauth/authorize?' + new URLSearchParams(o), { redirect: 'manual' }); assert.equal((await g(ask(pk().c, { redirect_uri: 'https://evil.example' }))).status, 400); assert.equal((await g(ask(pk().c, { code_challenge_method: 'plain' }))).status, 400); assert.equal((await g(ask(pk().c, { resource: 'https://other.example/mcp' }))).status, 400);
+      const r = await g(ask(pk().c, { state: '"><script>x</script>' })), h = await r.text(); assert.equal(r.status, 200); assert.ok(!h.includes('<script>')); assert.match(r.headers.get('content-security-policy'), /form-action 'self' https:\/\/claude\.ai/);
+    });
+    await test('كلمة مرور خاطئة أو مستخدم غير مالك لا يربط', async () => {
+      assert.equal((await connect('owner', 'wrong-wrong')).r.status, 401);
+      ok(await owner('POST', '/api/users', { username: 'connstaff', display_name: 'موظف', password: 'staff-strong-pass', role: 'admin' }), 'user'); assert.equal((await connect('connstaff', 'staff-strong-pass')).r.status, 403);
+      assert.equal((await post('/oauth/authorize', { ...ask(pk().c), username: 'owner', password: 'very-strong-pass' }, { origin: 'https://evil.example' })).status, 403);
+    });
+    await test('PKCE والرمز لمرة واحدة', async () => {
+      let c = await connect(); assert.equal((await swap(c.code, pk().v)).status, 400); assert.equal((await swap(c.code, c.k.v)).status, 400, 'code burnt after a wrong verifier');
+      c = await connect(); const two = await Promise.all([swap(c.code, c.k.v), swap(c.code, c.k.v)]); assert.deepEqual(two.map((r) => r.status).sort(), [200, 400]); const d = await two.find((r) => r.status === 200).json(); tk = d.access_token; rt = d.refresh_token; assert.equal(new URL(c.r.headers.get('location')).searchParams.get('state'), 'st"1');
+    });
+    await test('كل الأدوات للقراءة فقط وتعمل', async () => {
+      const i = await mcp(tk, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }); assert.equal(i.d.result.protocolVersion, '2025-06-18');
+      const l = (await mcp(tk, 'tools/list')).d.result.tools; assert.equal(l.length, 11); assert.ok(l.every((t) => t.annotations.readOnlyHint && t.inputSchema.type === 'object'));
+      ok(await owner('POST', '/api/demo/seed', {}), 'seed'); for (const t of l) if (t.name !== 'get_client') { const r = await call(tk, t.name); assert.ok(!r.err, t.name + ' ' + r.raw.slice(0, 200)); }
+      const cs = (await call(tk, 'list_clients', { filter: 'all' })).data; for (const c of cs.clients.slice(0, 9)) assert.ok(!(await call(tk, 'get_client', { client_id: c.id })).err);
+    });
+    await test('الأرقام تطابق التطبيق', async () => {
+      const app = ok(await owner('GET', '/api/clients'), 'c'), list = app.items || app.clients, all = (await call(tk, 'list_clients', { filter: 'all', limit: 100 })).data; for (const c of all.clients) { const a = list.find((x) => x.id === c.id); if (a?.sub) { assert.equal(c.subscription.remaining, Math.round(a.sub.remaining * 100) / 100); assert.equal(c.subscription.next_due, a.sub.next_due || undefined); } }
+      const p = (await call(tk, 'list_payments', { from: '2020-01-01', to: '2099-01-01', limit: 100 })).data; assert.ok(p.payments.length > 0); assert.ok(p.payments.every((x) => !x.voided));
+    });
+    await test('لا جوالات ولا خزنة ولا كلمات مرور في أي رد', async () => {
+      const id = ok(await owner('POST', '/api/clients', { name: 'عميل الخصوصية', phone: '0577777777', email: 'private@x.test', notes: 'ملاحظة عادية\nكلمة المرور: Hunter2x\npassword = Zed9' }), 'c').id; let out = '';
+      for (const [n, a] of [['get_client', { client_id: id }], ['list_clients', { filter: 'all', limit: 100 }], ['business_overview', {}], ['list_quotes', {}], ['list_trials', {}]]) out += (await call(tk, n, a)).raw;
+      assert.ok(out.includes('ملاحظة عادية')); for (const s of ['0577777777', 'private@x.test', 'Hunter2x', 'Zed9', 'password_hash', '"phone"', '"email"', '"secret"']) assert.ok(!out.includes(s), s);
+    });
+    await test('مدخلات خاطئة ومحاولات حقن لا تكسر شيئًا', async () => {
+      assert.ok((await call(tk, 'get_client', { client_id: "x' OR 1=1 --" })).err); assert.ok((await call(tk, 'list_payments', { from: "2026' --" })).err); assert.ok((await call(tk, 'list_clients', { filter: 'constructor' })).err); assert.equal((await call(tk, 'list_campaigns', { client_id: "' OR '1'='1" })).data.campaigns.length, 0); assert.equal((await mcp(tk, 'tools/call', { name: 'delete_client' })).d.error.code, -32602); assert.equal((await mcp(tk, 'tools/call', { name: 'toString' })).d.error.code, -32602);
+    });
+    await test('رمز الموصّل لا يفتح واجهة التطبيق، والعكس', async () => {
+      assert.equal((await fetch(BASE + '/api/clients', { headers: { authorization: 'Bearer ' + tk } })).status, 401); assert.equal((await mcp(rt, 'ping')).status, 401); assert.equal((await mcp(tk, 'ping', {}, { origin: 'https://evil.example' })).status, 403); assert.equal((await fetch(RES, { headers: { authorization: 'Bearer ' + tk } })).status, 405);
+    });
+    await test('التجديد يعمل ويبدّل الرمز', async () => { const r = await post('/oauth/token', { grant_type: 'refresh_token', refresh_token: rt, client_id: cid }); assert.equal(r.status, 200); const d = await r.json(); assert.notEqual(d.refresh_token, rt); assert.ok((await mcp(d.access_token, 'ping')).d.result); assert.equal((await post('/oauth/token', { grant_type: 'refresh_token', refresh_token: d.refresh_token, client_id: 'other' })).status, 400); });
+    await test('إلغاء الربط يوقف القراءة فورًا', async () => {
+      const l = ok(await owner('GET', '/api/connector'), 'l'); assert.equal(l.url, RES); assert.equal(l.items.length, 1); assert.ok(l.items[0].last_used_at); assert.equal((await anon('GET', '/api/connector')).status, 401); ok(await owner('DELETE', '/api/connector/' + l.items[0].id), 'd'); assert.equal((await mcp(tk, 'ping')).status, 401);
+      assert.ok(ok(await owner('GET', '/api/activity'), 'a').items.some((x) => x.action.includes('ربط Claude')));
+    });
+    await test('تغيير كلمة المرور يلغي الربط', async () => {
+      const c = await connect(), d = await (await swap(c.code, c.k.v)).json(); assert.equal((await mcp(d.access_token, 'ping')).status, 200); ok(await owner('POST', '/api/auth/password', { current: 'very-strong-pass', next: 'another-strong-pass' }), 'p'); assert.equal((await mcp(d.access_token, 'ping')).status, 401); ok(await owner('POST', '/api/auth/password', { current: 'another-strong-pass', next: 'very-strong-pass' }), 'p2');
+    });
+    ok(await owner('POST', '/api/demo/clear', {}), 'clear');
+  }
 }
 
 main().catch((e) => { console.error(e); failed++; }).finally(() => {

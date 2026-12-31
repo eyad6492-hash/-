@@ -39,6 +39,27 @@ export function validatePassword(p) {
   if (p.length > 200) throw bad('كلمة المرور طويلة جدًا');
 }
 
+/** Checks a username and password with the shared lock-out after repeated failures. Returns the user row. */
+export async function verifyLogin(ctx, name, pass) {
+  const username = String(name || '').trim().toLowerCase().slice(0, 50);
+  const password = String(pass || '');
+  if (!username || !password) throw bad('أدخل اسم المستخدم وكلمة المرور');
+  const db = ctx.env.DB;
+  const att = await db.prepare('SELECT * FROM login_attempts WHERE key = ?').bind(username).first();
+  if (att?.locked_until && att.locked_until > nowISO()) throw new HttpError(429, 'تم إيقاف المحاولات مؤقتًا بسبب كثرة المحاولات الخاطئة. حاول لاحقًا');
+  const user = await db.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
+  const ok = user ? await verifyPassword(password, user.password_hash) : (await hashPassword('dummy-timing'), false);
+  if (!ok || !user.active) {
+    const fails = (att?.failures || 0) + 1;
+    const locked = fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MIN * 60e3).toISOString() : null;
+    await db.prepare('INSERT INTO login_attempts (key, failures, locked_until, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until, updated_at = excluded.updated_at')
+      .bind(username, locked ? 0 : fails, locked, nowISO()).run();
+    throw new HttpError(401, user && !user.active && ok ? 'هذا الحساب معطل' : 'اسم المستخدم أو كلمة المرور غير صحيحة');
+  }
+  await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(username).run();
+  return user;
+}
+
 export const authRoutes = {
   'GET /api/auth/status': async (ctx) => {
     const setup_required = !(await hasUsers(ctx.env));
@@ -75,22 +96,7 @@ export const authRoutes = {
 
   'POST /api/auth/login': async (ctx) => {
     const b = await readJson(ctx.req);
-    const username = String(b.username || '').trim().toLowerCase().slice(0, 50);
-    const password = String(b.password || '');
-    if (!username || !password) throw bad('أدخل اسم المستخدم وكلمة المرور');
-    const db = ctx.env.DB;
-    const att = await db.prepare('SELECT * FROM login_attempts WHERE key = ?').bind(username).first();
-    if (att?.locked_until && att.locked_until > nowISO()) throw new HttpError(429, 'تم إيقاف المحاولات مؤقتًا بسبب كثرة المحاولات الخاطئة. حاول لاحقًا');
-    const user = await db.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
-    const ok = user ? await verifyPassword(password, user.password_hash) : (await hashPassword('dummy-timing'), false);
-    if (!ok || !user.active) {
-      const fails = (att?.failures || 0) + 1;
-      const locked = fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MIN * 60e3).toISOString() : null;
-      await db.prepare('INSERT INTO login_attempts (key, failures, locked_until, updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until, updated_at = excluded.updated_at')
-        .bind(username, locked ? 0 : fails, locked, nowISO()).run();
-      throw new HttpError(401, user && !user.active && ok ? 'هذا الحساب معطل' : 'اسم المستخدم أو كلمة المرور غير صحيحة');
-    }
-    await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(username).run();
+    const user = await verifyLogin(ctx, b.username, b.password);
     const headers = await startSession(ctx, user, !!b.remember);
     await log(ctx, 'تسجيل دخول', { entity: 'user', entity_id: user.id });
     return json({ user: publicUser(user, ctx.perms) }, 200, headers);
@@ -112,6 +118,9 @@ export const authRoutes = {
     await ctx.env.DB.batch([
       ctx.env.DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').bind(await hashPassword(b.next), nowISO(), ctx.user.id),
       ctx.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(ctx.user.id, ctx.session.token_hash),
+      // a changed password also disconnects Claude (tokens first, then the grant)
+      ctx.env.DB.prepare('DELETE FROM connector_tokens WHERE grant_id IN (SELECT id FROM connector_grants WHERE user_id = ?)').bind(ctx.user.id),
+      ctx.env.DB.prepare('DELETE FROM connector_grants WHERE user_id = ?').bind(ctx.user.id),
     ]);
     await log(ctx, 'تغيير كلمة المرور', { entity: 'user', entity_id: ctx.user.id });
     return json({ ok: true });

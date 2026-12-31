@@ -10,10 +10,11 @@ export default async function settingsPage(main, _p, _q, stale) {
   setTitle('الإعدادات');
   const admin = can('settings.manage');
   // the three reads are independent: load them together instead of one after another
-  const [, creds, demo] = await Promise.all([
+  const [, creds, demo, link] = await Promise.all([
     loadSettings(),
     get('/api/auth/webauthn/credentials').then((r) => r.items).catch(() => []),
     admin ? get('/api/demo/status').catch(() => ({ demo_clients: 0 })) : null,
+    state.user.role === 'owner' ? get('/api/connector').catch(() => null) : null,
   ]);
   if (stale()) return;
   const s = state.settings;
@@ -86,6 +87,12 @@ export default async function settingsPage(main, _p, _q, stale) {
       ${admin ? html`<form class="form-grid" data-form="security"><div class="grid-3">${field('قفل الخزنة بعد (دقيقة)', inp('vault_lock_minutes', s.vault_lock_minutes, { type: 'number', min: 1 }))}${field('مدة الجلسة (ساعة)', inp('session_hours', s.session_hours, { type: 'number', min: 1 }))}${field('«تذكرني» (يوم)', inp('remember_days', s.remember_days, { type: 'number', min: 1 }))}</div>${saveBtn('security')}</form>
         <div class="row small"><span class="badge ${state.vaultKey ? 'b-green' : 'b-red'}">${state.vaultKey ? 'مفتاح تشفير الخزنة مضبوط' : 'مفتاح الخزنة غير مضبوط'}</span></div>` : ''}</div>`)}
 
+    ${link ? sec('connector', 'link', 'الربط مع Claude', html`<div class="stack">
+      <p class="small" style="margin:0">يتيح لشركتك الافتراضية في Claude قراءة العملاء والدفعات والحملات والتقارير. للقراءة فقط: لا إضافة ولا تعديل ولا حذف، ولا تظهر الخزنة أو كلمات المرور أو جوالات العملاء.</p>
+      ${field('رابط الموصّل', html`<input readonly class="ltr" value="${link.url}" data-link-url>`)}
+      <button class="btn ghost block" data-link-copy>نسخ الرابط</button>
+      ${link.items.length ? html`<div class="list">${link.items.map((x) => html`<div class="item" style="cursor:default"><div class="it-body"><div class="it-title">Claude</div><div class="it-sub">رُبط ${dateTime(x.created_at)}${x.last_used_at ? ' • آخر قراءة ' + dateTime(x.last_used_at) : ''}</div></div><button class="btn sm danger" data-link-off="${x.id}">إلغاء الربط</button></div>`)}</div>` : html`<div class="row small"><span class="badge b-gray">غير مربوط</span></div>`}</div>`) : ''}
+
     <div class="card"><div class="qa">
       ${can('users.manage') ? html`<a href="#/users"><span class="q-ic qc-purple">${icon('shield')}</span>المستخدمون والصلاحيات</a>` : ''}
       ${can('data.export') ? html`<a href="#/backup"><span class="q-ic qc-cyan">${icon('cloud')}</span>النسخ الاحتياطي والتصدير</a>` : ''}
@@ -108,6 +115,9 @@ export default async function settingsPage(main, _p, _q, stale) {
   main.addEventListener('click', async (e) => {
     const t = e.target;
     try {
+      if (t.closest('[data-link-copy]')) { const i = main.querySelector('[data-link-url]'); i.select(); try { await navigator.clipboard.writeText(i.value); toast('نُسخ الرابط'); } catch { toast('الرابط محدد، انسخه يدويًا'); } return; }
+      const lo = t.closest('[data-link-off]');
+      if (lo) { if (await confirmBox('إلغاء ربط Claude؟ لن يستطيع قراءة بياناتك بعدها.')) { await del('/api/connector/' + lo.dataset.linkOff); toast('أُلغي الربط'); refresh(); } return; }
       const sv = t.closest('[data-save]');
       if (sv) {
         e.preventDefault();
