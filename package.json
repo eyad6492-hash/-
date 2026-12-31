@@ -11,9 +11,12 @@
     "test": "npm run build && node tests/api.test.mjs",
     "test:ui": "npm run build && node tests/ui.test.mjs",
     "gen:keys": "node scripts/gen-keys.mjs",
-    "build": "node scripts/embed-assets.mjs"
+    "build": "node scripts/embed-assets.mjs",
+    "video": "node video/runway.mjs",
+    "test:video": "node --test tests/video.test.mjs"
   },
   "devDependencies": {
+    "@runwayml/sdk": "^4.32.0",
     "wrangler": "4.167.0"
   }
 }

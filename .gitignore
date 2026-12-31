@@ -10,3 +10,4 @@ screenshots/
 worker/.static/
 worker/static.gen.js
 *.zip
+video/output/

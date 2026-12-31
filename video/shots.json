@@ -1,0 +1,8 @@
+{
+  "_note": "Sample storyboard: edit it freely. Styles: draft, cinematic, realistic, motion. Optional: \"image\" (path to a start frame), \"aspect\" (16:9 or 9:16).",
+  "shots": [
+    { "id": "01-opening", "style": "cinematic", "duration": 5, "prompt": "Night, a modern office high above a glowing Gulf city skyline. A media buyer sits at a desk, seen from behind, lit by the soft glow of several monitors. The camera slowly pushes in." },
+    { "id": "02-focus", "style": "realistic", "duration": 4, "prompt": "Close-up of hands typing on a laptop at a tidy wooden desk in the morning, a phone and a cup of Arabic coffee beside it, soft window light." },
+    { "id": "03-growth", "style": "motion", "duration": 4, "prompt": "Glowing lines and bars rise from the bottom of a deep navy background and flow upward into bright golden particles, suggesting growth. No text, letters or numbers." }
+  ]
+}
