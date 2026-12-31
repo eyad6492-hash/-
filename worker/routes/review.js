@@ -25,22 +25,29 @@ async function activeRound(ctx) {
 
 /** The active round, or else the latest one (completed). Never creates a round. Null when none exists yet. */
 export async function currentRound(ctx) {
-  let round = await activeRound(ctx);
+  const round = await activeRound(ctx);
   if (!round) return db(ctx).prepare('SELECT * FROM review_rounds ORDER BY started_at DESC LIMIT 1').first();
-  // clients added after the round started join at the end (their review is still needed)
-  const { results: fresh } = await db(ctx).prepare(`SELECT id FROM clients WHERE status IN ${statusesSql(ctx)} AND created_at > ?
-    AND id NOT IN (SELECT client_id FROM review_round_items WHERE round_id = ?) ORDER BY created_at`).bind(round.started_at, round.id).all();
+  // clients added after the round started join at the end (their review is still needed);
+  // the newcomers and the round's progress are read in one batch (one round trip)
+  const [{ results: fresh }, { results: [cnt] }] = await db(ctx).batch([
+    db(ctx).prepare(`SELECT id FROM clients WHERE status IN ${statusesSql(ctx)} AND created_at > ?
+      AND id NOT IN (SELECT client_id FROM review_round_items WHERE round_id = ?) ORDER BY created_at`).bind(round.started_at, round.id),
+    progressStmt(ctx, round.id),
+  ]);
   if (fresh.length) {
     const mx = (await db(ctx).prepare('SELECT COALESCE(MAX(position), -1) m FROM review_round_items WHERE round_id = ?').bind(round.id).first()).m;
     await db(ctx).batch(fresh.map((c, i) => db(ctx).prepare("INSERT OR IGNORE INTO review_round_items (round_id, client_id, position, status) VALUES (?, ?, ?, 'pending')").bind(round.id, c.id, mx + 1 + i)));
   }
-  await completeIfDone(ctx, round);
+  // nothing new and not everyone reviewed: the round is unchanged — no need to read it again
+  if (!fresh.length && !(cnt.total && cnt.reviewed >= cnt.total)) return round;
+  await completeIfDone(ctx, round, fresh.length ? null : cnt);
   return (await db(ctx).prepare('SELECT * FROM review_rounds WHERE id = ?').bind(round.id).first());
 }
+const progressStmt = (ctx, roundId) => db(ctx).prepare("SELECT COUNT(*) total, SUM(CASE WHEN i.status = 'reviewed' THEN 1 ELSE 0 END) reviewed FROM review_round_items i JOIN clients c ON c.id = i.client_id WHERE i.round_id = ?").bind(roundId);
 
 /** Marks an active round «مكتملة» once every client in it has been reviewed. */
-async function completeIfDone(ctx, round) {
-  const c = await db(ctx).prepare("SELECT COUNT(*) total, SUM(CASE WHEN i.status = 'reviewed' THEN 1 ELSE 0 END) reviewed FROM review_round_items i JOIN clients c ON c.id = i.client_id WHERE i.round_id = ?").bind(round.id).first();
+async function completeIfDone(ctx, round, known = null) {
+  const c = known || await progressStmt(ctx, round.id).first();
   if (!c.total || c.reviewed < c.total) return false;
   const now = nowISO();
   const r = await db(ctx).prepare("UPDATE review_rounds SET status = 'completed', completed_at = ?, completed_date = ?, completed_by = ?, total_at_finish = ?, reviewed_at_finish = ?, last_activity_at = COALESCE(last_activity_at, ?) WHERE id = ? AND status = 'active'")

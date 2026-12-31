@@ -8,12 +8,16 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); defe
 
 export default async function settingsPage(main, _p, _q, stale) {
   setTitle('الإعدادات');
-  await loadSettings();
+  const admin = can('settings.manage');
+  // the three reads are independent: load them together instead of one after another
+  const [, creds, demo] = await Promise.all([
+    loadSettings(),
+    get('/api/auth/webauthn/credentials').then((r) => r.items).catch(() => []),
+    admin ? get('/api/demo/status').catch(() => ({ demo_clients: 0 })) : null,
+  ]);
   if (stale()) return;
-  const s = state.settings, admin = can('settings.manage');
+  const s = state.settings;
   let localTheme = ''; try { localTheme = localStorage.getItem('mbcc_theme') || ''; } catch {}
-  const creds = await get('/api/auth/webauthn/credentials').then((r) => r.items).catch(() => []);
-  const demo = admin ? await get('/api/demo/status').catch(() => ({ demo_clients: 0 })) : null;
   const sec = (id, ic, title, body, open = false) => html`<details class="card" ${open ? raw('open') : ''} data-sec="${id}"><summary class="row" style="cursor:pointer;list-style:none"><span class="logo sm" style="background:var(--surface-2);color:var(--pink)">${icon(ic, 'sm')}</span><b class="grow">${title}</b>${icon('chevD', 'sm')}</summary><div style="margin-top:14px">${body}</div></details>`;
   const saveBtn = (k) => html`<button class="btn primary block" data-save="${k}" style="margin-top:12px">${icon('save')} حفظ</button>`;
   const chk = (name, label) => html`<label class="check"><input type="checkbox" name="${name}" ${s[name] ? raw('checked') : ''}> ${label}</label>`;

@@ -155,6 +155,9 @@ export const clientRoutes = {
     return json({ items: results });
   },
   'GET /api/clients/lite': async (ctx) => {
+    // names for pickers in every section that works with clients — but not for an account without any of them
+    const LITE = ['clients.view', 'payments.view', 'payments.create', 'quotes.view', 'quotes.create', 'reports.view', 'reports.create', 'campaigns.view', 'tasks.manage', 'followups.manage', 'vault.view', 'activity.view'];
+    if (!LITE.some((p) => can(ctx, p))) throw new HttpError(403, 'ليس لديك صلاحية لهذا الإجراء', 'forbidden');
     const { results } = await ctx.env.DB.prepare("SELECT id, name, store_name, phone, logo, status FROM clients ORDER BY name").all();
     return json({ items: results });
   },
@@ -163,34 +166,52 @@ export const clientRoutes = {
     need(ctx, 'clients.view');
     const id = ctx.params.id;
     await runAutoUnfreeze(ctx);
-    const [c] = await loadClientsDerived(ctx, 'WHERE id = ?', [id]);
-    if (!c) throw notFound('العميل غير موجود');
     const db = ctx.env.DB;
-    const q = (sql) => db.prepare(sql).bind(id).all().then((r) => r.results);
+    const S = (sql) => db.prepare(sql).bind(id);
+    // The client's own records are read in ONE batch (one round trip), in parallel with the derived
+    // client row and the issued-files archive. Same queries and the same response as before.
+    const reads = {
+      subs: S('SELECT * FROM subscriptions WHERE client_id = ? ORDER BY start_date DESC'),
+      paid: S("SELECT subscription_id, SUM(amount) t FROM payments WHERE client_id = ? AND type = 'subscription' AND voided_at IS NULL GROUP BY subscription_id"),
+      raw: S('SELECT pay_alert_enabled, pay_alert_days, trial_id FROM clients WHERE id = ?'),
+      trial: S('SELECT t.* FROM trials t JOIN clients c ON c.trial_id = t.id WHERE c.id = ?'),
+      freezes: S('SELECT * FROM freezes WHERE client_id = ? ORDER BY start_date DESC'),
+      payments: can(ctx, 'payments.view') && S('SELECT * FROM payments WHERE client_id = ? ORDER BY date DESC, created_at DESC'),
+      campaigns: can(ctx, 'campaigns.view') && S('SELECT * FROM campaigns WHERE client_id = ? ORDER BY updated_at DESC'),
+      quick_checks: S('SELECT date, user_name, checked_at FROM quick_checks WHERE client_id = ? ORDER BY date DESC LIMIT 60'),
+      followups: S('SELECT * FROM followups WHERE client_id = ? ORDER BY date DESC, created_at DESC LIMIT 100'),
+      tasks: S("SELECT * FROM tasks WHERE client_id = ? ORDER BY CASE WHEN status IN ('done','cancelled') THEN 1 ELSE 0 END, due_date"),
+      reports: (can(ctx, 'reports.view') || can(ctx, 'reports.create')) && S('SELECT * FROM reports WHERE client_id = ? ORDER BY period_to DESC, created_at DESC'),
+      quotes: can(ctx, 'quotes.view') && S('SELECT * FROM quotes WHERE client_id = ?1 OR converted_client_id = ?1 ORDER BY date DESC'),
+      vault: can(ctx, 'vault.view') && S('SELECT id, platform, account_name, login_url, ad_account_id, created_at FROM vault_entries WHERE client_id = ? ORDER BY platform'),
+      activity: can(ctx, 'activity.view') && S('SELECT * FROM activity_log WHERE client_id = ? ORDER BY created_at DESC LIMIT 100'),
+    };
+    const keys = Object.keys(reads).filter((k) => reads[k]);
+    const [[c], res, files] = await Promise.all([loadClientsDerived(ctx, 'WHERE id = ?', [id]), db.batch(keys.map((k) => reads[k])), listClientFiles(ctx, id)]);
+    if (!c) throw notFound('العميل غير موجود');
+    const R = Object.fromEntries(keys.map((k, i) => [k, res[i].results]));
     const out = { client: can(ctx, 'payments.view') ? c : stripMoney(c) };
-    const subs = await q('SELECT * FROM subscriptions WHERE client_id = ? ORDER BY start_date DESC');
-    const paidRows = await q("SELECT subscription_id, SUM(amount) t FROM payments WHERE client_id = ? AND type = 'subscription' AND voided_at IS NULL GROUP BY subscription_id");
-    const paidBy = Object.fromEntries(paidRows.map((r) => [r.subscription_id, r.t]));
-    const rawClient = await ctx.env.DB.prepare('SELECT pay_alert_enabled, pay_alert_days, trial_id FROM clients WHERE id = ?').bind(id).first();
+    const subs = R.subs;
+    const paidBy = Object.fromEntries(R.paid.map((r) => [r.subscription_id, r.t]));
+    const rawClient = R.raw[0];
     out.subscriptions = subs.map((s) => deriveSub(ctx, s, paidBy[s.id] || 0, rawClient));
-    if (rawClient.trial_id) out.trial = await ctx.env.DB.prepare('SELECT * FROM trials WHERE id = ?').bind(rawClient.trial_id).first();
-    out.freezes = await q('SELECT * FROM freezes WHERE client_id = ? ORDER BY start_date DESC');
+    if (rawClient.trial_id) out.trial = R.trial[0] || null;
+    out.freezes = R.freezes;
     if (can(ctx, 'payments.view')) {
-      out.payments = await q('SELECT * FROM payments WHERE client_id = ? ORDER BY date DESC, created_at DESC');
+      out.payments = R.payments;
       const cur = subs.find((x) => x.is_current);
-      const fr = await openFreeze(ctx, id);
+      const fr = R.freezes.find((f) => !f.end_date);  // the open freeze (newest first)
       out.dues = cur && c.billing_model !== 'commission' ? computeDues(cur, out.payments, ctx.today, { frozenFrom: cur.status === 'frozen' ? (fr ? effectiveStart(fr, ctx.settings.timezone) : ctx.today) : null }) : [];
     }
-    if (can(ctx, 'campaigns.view')) out.campaigns = await q('SELECT * FROM campaigns WHERE client_id = ? ORDER BY updated_at DESC');
-    out.quick_checks = await q('SELECT date, user_name, checked_at FROM quick_checks WHERE client_id = ? ORDER BY date DESC LIMIT 60');
-    out.followups = (await q('SELECT * FROM followups WHERE client_id = ? ORDER BY date DESC, created_at DESC LIMIT 100'))
-      .map((f) => ({ ...f, checklist: parseArr(f.checklist), campaign_ids: parseArr(f.campaign_ids) }));
-    out.tasks = await q('SELECT * FROM tasks WHERE client_id = ? ORDER BY CASE WHEN status IN (\'done\',\'cancelled\') THEN 1 ELSE 0 END, due_date');
-    if (can(ctx, 'reports.view') || can(ctx, 'reports.create')) out.reports = await q('SELECT * FROM reports WHERE client_id = ? ORDER BY period_to DESC, created_at DESC');
-    if (can(ctx, 'quotes.view')) out.quotes = (await q('SELECT * FROM quotes WHERE client_id = ?1 OR converted_client_id = ?1 ORDER BY date DESC')).map((x) => ({ ...x, items: parseArr(x.items) }));
-    if (can(ctx, 'vault.view')) out.vault = await q('SELECT id, platform, account_name, login_url, ad_account_id, created_at FROM vault_entries WHERE client_id = ? ORDER BY platform');
-    if (can(ctx, 'activity.view')) out.activity = await q('SELECT * FROM activity_log WHERE client_id = ? ORDER BY created_at DESC LIMIT 100');
-    out.files = await listClientFiles(ctx, c.id);
+    if (can(ctx, 'campaigns.view')) out.campaigns = R.campaigns;
+    out.quick_checks = R.quick_checks;
+    out.followups = R.followups.map((f) => ({ ...f, checklist: parseArr(f.checklist), campaign_ids: parseArr(f.campaign_ids) }));
+    out.tasks = R.tasks;
+    if (R.reports) out.reports = R.reports;
+    if (R.quotes) out.quotes = R.quotes.map((x) => ({ ...x, items: parseArr(x.items) }));
+    if (R.vault) out.vault = R.vault;
+    if (R.activity) out.activity = R.activity;
+    out.files = files;
     return json(out);
   },
 
@@ -422,6 +443,13 @@ export const clientRoutes = {
     if (!subId && type === 'subscription') subId = (await currentSub(ctx, c.id))?.id || null;
     const row = { id: newId('p_'), client_id: c.id, subscription_id: subId, amount, date: dateOrNull(b.date) || ctx.today, method: oneOf(b.method, Object.keys(PAY_METHODS), 'transfer'), period: str(b.period, 100), type, reference: str(b.reference, 100), notes: str(b.notes, 1000), created_at: nowISO() };
     if (row.date > ctx.today) throw bad('تاريخ استلام الدفعة لا يمكن أن يكون في المستقبل');
+    // Same client + amount + date + type recorded in the last 30 minutes: ask before recording it again
+    // (a double tap is already handled by client_key; this catches the same payment entered twice).
+    if (!b.confirm_duplicate) {
+      const since = new Date(Date.now() - 30 * 60e3).toISOString();
+      const same = await ctx.env.DB.prepare('SELECT receipt_no, created_at FROM payments WHERE client_id = ? AND amount = ? AND date = ? AND type = ? AND voided_at IS NULL AND created_at >= ? ORDER BY created_at DESC').bind(c.id, amount, row.date, type, since).first();
+      if (same) throw new HttpError(409, `سُجّلت دفعة مماثلة لهذا العميل قبل قليل (${amount} بتاريخ ${row.date}${same.receipt_no ? ` — ${same.receipt_no}` : ''}). هل تريد تسجيلها مرة أخرى؟`, 'possible_duplicate');
+    }
     // Next due date: after N days from the receipt date, an exact date, or the automatic schedule.
     const mode = oneOf(b.next_due_mode, ['auto', 'days', 'date', 'none'], 'auto');
     const sub = subId ? await ctx.env.DB.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(subId).first() : null;

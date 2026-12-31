@@ -185,7 +185,7 @@ async function render() {
     await mod.default(main, params, query, () => seq !== renderSeq);
   } catch (e) {
     if (seq !== renderSeq) return;
-    console.error(e);
+    if (!(e?.status === 0 || e?.status === 401)) console.error(e);  // offline / signed out are expected and shown on screen
     mount(main, html`<div class="empty">${icon('alert')}<div>${e.message || 'حدث خطأ'}</div><button class="btn sm" style="margin-top:12px" data-retry>إعادة المحاولة</button></div>`);
     main.querySelector('[data-retry]')?.addEventListener('click', render);
   }
@@ -293,7 +293,11 @@ async function boot() {
   setUnauthorizedHandler(() => { if (state.user) { state.user = null; toast('انتهت الجلسة — سجّل الدخول مجددًا', 'err'); loginScreen(); } });
   // «إيصال PDF» buttons can sit inside clickable rows: open the receipt, not the row
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-rcpt]'); if (!b) return; e.preventDefault(); e.stopPropagation(); go(`#/receipt/${b.dataset.rcpt}`); }, true);
-  window.addEventListener('hashchange', () => { document.body.classList.remove('drawer-open'); render(); });
+  window.addEventListener('hashchange', () => {
+    // a new version was installed while the app was open: load it at this navigation (never mid-form)
+    if (updateReady) return location.reload();
+    document.body.classList.remove('drawer-open'); render();
+  });
   try {
     const s = await get('/api/auth/status');
     state.app = s.app || {};
@@ -308,8 +312,11 @@ async function boot() {
   setTimeout(() => { splash?.classList.add('out'); setTimeout(() => splash?.remove(), 400); }, 350);
 }
 
+let updateReady = false;
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker?.register('/sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;  // first install is not an "update"
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateReady = true; });
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 boot();
 export { esc, debounce, logo };

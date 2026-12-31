@@ -32,10 +32,10 @@ export const del = (p) => api('DELETE', p);
 const cache = new Map();
 export async function cached(key, loader, ttl = 30000) {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.t < ttl) return hit.v;
-  const v = await loader();
-  cache.set(key, { v, t: Date.now() });
-  return v;
+  if (hit && Date.now() - hit.t < ttl) return hit.v;  // a value, or a request already in flight
+  const p = loader();
+  cache.set(key, { v: p, t: Date.now() });  // concurrent callers share this one request
+  try { return await p; } catch (e) { if (cache.get(key)?.v === p) cache.delete(key); throw e; }
 }
 export function invalidate(prefix = '') { for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k); }
 export const lookups = {

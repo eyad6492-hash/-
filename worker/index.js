@@ -12,6 +12,7 @@ import { serveStatic } from './static.js';
 import { v11Routes, runDailyNotifications } from './routes/v11.js';
 import { fileRoutes, servePublicFile } from './routes/files.js';
 import { reviewRoutes } from './routes/review.js';
+import { countingDB } from './lib/dbstats.js';
 
 const PUBLIC = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/auth/webauthn/login-options', 'POST /api/auth/webauthn/login']);
 
@@ -74,7 +75,13 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     try {
-      if (url.pathname.startsWith('/api/')) return withHeaders(await handleApi(req, env));
+      if (url.pathname.startsWith('/api/')) {
+        const stats = { trips: 0, trace: env.TEST_CLOCK === '1' ? [] : null }, t0 = Date.now();  // trace: tests only
+        const res = withHeaders(await handleApi(req, env.DB ? { ...env, DB: countingDB(env.DB, stats) } : env));
+        res.headers.set('server-timing', `db;desc="${stats.trips} round trips";dur=${Date.now() - t0}`);
+        if (stats.trace) res.headers.set('x-db-trace', encodeURIComponent(stats.trace.join(' | ')));
+        return res;
+      }
       if (url.pathname.startsWith('/f/') && req.method === 'GET') return withHeaders(await servePublicFile(req, env));
       if (url.pathname === '/.well-known/assetlinks.json') {
         // Digital Asset Links for the Android (TWA) build — configured via the ASSETLINKS_JSON variable.

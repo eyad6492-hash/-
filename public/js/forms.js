@@ -8,6 +8,16 @@ import { BILLING_MODELS, PLATFORMS, PAY_METHODS, PAY_TYPES, TASK_PRIORITY, TASK_
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: state.settings.timezone || 'Asia/Riyadh' }).format(new Date());
 export { today };
 
+/** Record a payment; if the server sees the same payment entered moments ago, ask before recording it again. */
+async function postPayment(clientId, body) {
+  try { return await post(`/api/clients/${clientId}/payments`, body); }
+  catch (e) {
+    if (e.code !== 'possible_duplicate') throw e;
+    if (!(await confirmBox(e.message, { ok: 'نعم، سجّلها مرة أخرى', title: 'دفعة مكررة محتملة' }))) return null;
+    return post(`/api/clients/${clientId}/payments`, { ...body, confirm_duplicate: true });
+  }
+}
+
 async function clientOptions(selected, { required = true, allowNone = false } = {}) {
   const list = await lookups.clients();
   return sel('client_id', list.filter((c) => c.status !== 'former' || c.id === selected).map((c) => ({ v: c.id, l: c.name + (c.store_name ? ` — ${c.store_name}` : '') })), selected, { req: required, empty: allowNone ? 'بدون عميل' : 'اختر العميل' });
@@ -257,7 +267,8 @@ export async function paymentForm({ client_id, payment, remaining, amount_due, n
         if (d.next_due_mode === 'date') body.next_due_date = d.next_due_date;
         body.alert = { enabled: !!d.alert_enabled, days: Number(d.alert_days), time: d.alert_time };
       }
-      const r = await post(`/api/clients/${cid}/payments`, body);
+      const r = await postPayment(cid, body);
+      if (!r) return false;  // the user chose not to record a duplicate — keep the form open
       invalidate('clients');
       const name = info?.client?.name || '';
       setTimeout(() => paymentSuccess({ ...r, client_id: cid, name, amount: d.amount, date: d.date, receipt: !!form._receipt }), 50);
@@ -655,7 +666,8 @@ function quickPaySheet(row, { clientName } = {}) {
     },
     onSubmit: async (d, _el, form) => {
       if (!(Number(d.amount) > 0)) throw new Error('أدخل المبلغ');
-      const r = await post(`/api/clients/${row.client_id}/payments`, { amount: d.amount, date: d.date, notes: d.notes, type: 'subscription', next_due_mode: 'auto', client_key: form.dataset.key });
+      const r = await postPayment(row.client_id, { amount: d.amount, date: d.date, notes: d.notes, type: 'subscription', next_due_mode: 'auto', client_key: form.dataset.key });
+      if (!r) return false;
       invalidate('clients');
       return { ...r, amount: Number(d.amount), date: d.date };
     },

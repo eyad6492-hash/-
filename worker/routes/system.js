@@ -49,21 +49,49 @@ export const systemRoutes = {
     need(ctx, 'clients.view');
     const db = ctx.env.DB, t = ctx.today, money = can(ctx, 'payments.view');
     await runAutoUnfreeze(ctx);  // only freezes that asked for an automatic unfreeze on their expected date
-    const all = await loadClientsDerived(ctx);
+    const ms = monthStart(t), followMng = can(ctx, 'followups.manage'), campView = can(ctx, 'campaigns.view');
+    // Every independent read goes into ONE batch (one database round trip), and it runs in parallel with
+    // the client list, today's trials, the review round and the Haraj status. Same queries as before.
+    const Q = (sql, ...a) => db.prepare(sql).bind(...a);
+    const reads = {
+      collected: money && Q('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date >= ? AND date <= ? AND voided_at IS NULL', ms, t),
+      billed: money && Q('SELECT COALESCE(SUM(amount),0) v FROM subscriptions WHERE start_date >= ? AND start_date <= ?', ms, t),
+      tasksToday: Q("SELECT COUNT(*) n FROM tasks WHERE due_date = ? AND status NOT IN ('done','cancelled')", t),
+      tasksLate: Q("SELECT COUNT(*) n FROM tasks WHERE due_date < ? AND status NOT IN ('done','cancelled')", t),
+      campAttn: Q("SELECT COUNT(*) n FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE c.status != 'former' AND k.status IN ('optimize','rejected')"),
+      acctReview: Q(`SELECT COUNT(DISTINCT c.id) n FROM clients c WHERE c.status != 'former' AND (
+        EXISTS (SELECT 1 FROM campaigns k WHERE k.client_id = c.id AND k.status = 'rejected') OR
+        (SELECT rating FROM followups f WHERE f.client_id = c.id ORDER BY date DESC, created_at DESC LIMIT 1) IN ('problem','urgent'))`),
+      quotes: Q('SELECT status, COUNT(*) n FROM quotes GROUP BY status'),
+      trials: Q("SELECT * FROM trials WHERE status IN ('active','converting')"),
+      qcToday: Q("SELECT COUNT(*) n FROM quick_checks q JOIN clients c ON c.id = q.client_id WHERE q.date = ? AND c.status != 'former'", t),
+      checklist: followMng && Q('SELECT * FROM checklist_entries WHERE date = ?', t),
+      campAlerts: campView && Q("SELECT k.id, k.name, k.status, k.client_id, c.name cn FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE c.status IN ('active') AND k.status IN ('optimize','rejected','stopped')"),
+      lastFu: Q('SELECT client_id, MAX(date) d FROM followups GROUP BY client_id'),
+      tasks: Q("SELECT t.id, t.title, t.priority, t.due_date, t.client_id, c.name client_name FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.due_date <= ? AND t.status NOT IN ('done','cancelled') ORDER BY t.due_date, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 30", t),
+      followedToday: Q('SELECT COUNT(DISTINCT client_id) n FROM followups WHERE date = ?', t),
+      recvToday: money && Q('SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE date = ? AND voided_at IS NULL', t),
+      recent: money && Q('SELECT p.id, p.amount, p.date, p.has_receipt, p.client_id, c.name client_name, c.logo FROM payments p JOIN clients c ON c.id = p.client_id WHERE p.voided_at IS NULL ORDER BY p.created_at DESC LIMIT 6'),
+    };
+    const keys = Object.keys(reads).filter((k) => reads[k]);
+    const [all, batchRes, trialFollow, rvRound, haraj] = await Promise.all([
+      loadClientsDerived(ctx),
+      db.batch(keys.map((k) => reads[k])),
+      followMng ? trialsForDate(ctx, t) : [],
+      followMng ? currentRound(ctx).then((cr) => (cr ? roundView(ctx, cr) : null)) : null,
+      harajState(ctx, 1),
+    ]);
+    const R = Object.fromEntries(keys.map((k, i) => [k, batchRes[i].results]));
+    const one = (k) => R[k]?.[0] || {};
     const cur = all.filter((c) => c.status !== 'former');
     const subs = cur.map((c) => c.sub).filter(Boolean);
-    const ms = monthStart(t);
-    const one = async (sql, ...a) => (await db.prepare(sql).bind(...a).first()) || {};
-    const collected = money ? (await one('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date >= ? AND date <= ? AND voided_at IS NULL', ms, t)).v : null;
-    const billed = money ? (await one('SELECT COALESCE(SUM(amount),0) v FROM subscriptions WHERE start_date >= ? AND start_date <= ?', ms, t)).v : null;
-    const tasksToday = (await one("SELECT COUNT(*) n FROM tasks WHERE due_date = ? AND status NOT IN ('done','cancelled')", t)).n;
-    const tasksLate = (await one("SELECT COUNT(*) n FROM tasks WHERE due_date < ? AND status NOT IN ('done','cancelled')", t)).n;
-    const campAttn = (await one("SELECT COUNT(*) n FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE c.status != 'former' AND k.status IN ('optimize','rejected')")).n;
-    const acctReview = (await one(`SELECT COUNT(DISTINCT c.id) n FROM clients c WHERE c.status != 'former' AND (
-        EXISTS (SELECT 1 FROM campaigns k WHERE k.client_id = c.id AND k.status = 'rejected') OR
-        (SELECT rating FROM followups f WHERE f.client_id = c.id ORDER BY date DESC, created_at DESC LIMIT 1) IN ('problem','urgent'))`)).n;
-    const q = await db.prepare("SELECT status, COUNT(*) n FROM quotes GROUP BY status").all();
-    const qs = Object.fromEntries(q.results.map((r) => [r.status, r.n]));
+    const collected = money ? one('collected').v : null;
+    const billed = money ? one('billed').v : null;
+    const tasksToday = one('tasksToday').n;
+    const tasksLate = one('tasksLate').n;
+    const campAttn = one('campAttn').n;
+    const acctReview = one('acctReview').n;
+    const qs = Object.fromEntries(R.quotes.map((r) => [r.status, r.n]));
     const stats = {
       clients_total: cur.length,
       clients_active: cur.filter((c) => c.status === 'active').length,
@@ -84,18 +112,17 @@ export const systemRoutes = {
     stats.payments_upcoming = money ? up.filter((r) => r.next_due && r.days_to_due >= 0 && r.days_to_due <= 7 && r.status !== 'paid').length : null;
     stats.payments_late = money ? up.filter((r) => r.status === 'late').length : null;
     stats.payment_alerts = money ? up.filter((r) => r.pay_alert).length : null;
-    const { results: trialRows } = await db.prepare("SELECT * FROM trials WHERE status IN ('active','converting')").all();
-    const trialStates = trialRows.map((x) => ({ ...x, st: trialState(x, t) }));
-    const qcToday = (await one('SELECT COUNT(*) n FROM quick_checks q JOIN clients c ON c.id = q.client_id WHERE q.date = ? AND c.status != \'former\'', t)).n;
+    const trialStates = R.trials.map((x) => ({ ...x, st: trialState(x, t) }));
+    const qcToday = one('qcToday').n;
     stats.quick_checked = qcToday; stats.quick_unchecked = Math.max(cur.length - qcToday, 0);
     stats.trials_active = trialStates.filter((x) => x.st === 'active' || x.st === 'ending').length;
     stats.trials_ending = trialStates.filter((x) => x.st === 'ending').length;
     stats.trials_ended = trialStates.filter((x) => x.st === 'ended').length;
-    if (can(ctx, 'followups.manage')) {
+    if (followMng) {
       const items = checklistItems(ctx.settings);
       const pauseCk = !!ctx.settings.freeze_pause_work;
       const ckClients = cur.filter((c) => c.status === 'active' || (!pauseCk && c.status === 'frozen'));
-      const { results: ck } = await db.prepare('SELECT * FROM checklist_entries WHERE date = ?').bind(t).all();
+      const ck = R.checklist;
       const ckBy = Object.fromEntries(ck.map((e) => [e.client_id, entryStatus(e, items)]));
       stats.checklist_total = ckClients.length;
       stats.checklist_done = ckClients.filter((c) => ckBy[c.id] === 'done').length;
@@ -127,28 +154,25 @@ export const systemRoutes = {
       }
       if (c.next_contact_date && c.next_contact_date <= t) alerts.push({ type: 'contact', level: 'warn', client_id: c.id, text: `${c.name} يحتاج تواصل (${c.next_contact_date})` });
     }
-    if (can(ctx, 'campaigns.view')) {
-      const { results: ks } = await db.prepare("SELECT k.id, k.name, k.status, k.client_id, c.name cn FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE c.status IN ('active') AND k.status IN ('optimize','rejected','stopped')").all();
-      for (const k of ks) alerts.push({ type: 'campaign_' + k.status, level: k.status === 'rejected' ? 'danger' : 'warn', client_id: k.client_id, campaign_id: k.id,
+    if (campView) {
+      for (const k of R.campAlerts) alerts.push({ type: 'campaign_' + k.status, level: k.status === 'rejected' ? 'danger' : 'warn', client_id: k.client_id, campaign_id: k.id,
         text: k.status === 'rejected' ? `حملة/حساب مرفوض: ${k.name} (${k.cn})` : k.status === 'stopped' ? `حملة متوقفة: ${k.name} (${k.cn})` : `حملة لا تحقق النتائج: ${k.name} (${k.cn})` });
     }
     if (tasksLate) alerts.push({ type: 'tasks_late', level: 'danger', text: `لديك ${tasksLate} مهمة متأخرة`, link: '#/tasks?view=late' });
     const order = { danger: 0, warn: 1, info: 2 };
     alerts.sort((a, b) => order[a.level] - order[b.level]);
 
-    const trialFollow = can(ctx, 'followups.manage') ? await trialsForDate(ctx, t) : [];
     stats.trial_checks_total = trialFollow.length; stats.trial_checks_done = trialFollow.filter((x) => x.checked).length;
     // Today's work: follow-up queue + tasks due today
     const pause = !!ctx.settings.freeze_pause_work;
-    const lastFu = Object.fromEntries((await db.prepare('SELECT client_id, MAX(date) d FROM followups GROUP BY client_id').all()).results.map((r) => [r.client_id, r.d]));
+    const lastFu = Object.fromEntries(R.lastFu.map((r) => [r.client_id, r.d]));
     const review = cur.filter((c) => c.status === 'active' || (!pause && c.status === 'frozen'))
       .filter((c) => !lastFu[c.id] || addDays(lastFu[c.id], c.followup_every || 1) <= t)
       .map((c) => ({ id: c.id, name: c.name, store_name: c.store_name, logo: c.logo, platforms: c.platforms, campaigns: c.campaigns_active }));
     // v2.2: the review list comes from the persistent round (continues from where the user stopped)
     let reviewRound = null;
-    if (can(ctx, 'followups.manage')) {
-      const cr = await currentRound(ctx);
-      const rv = cr ? await roundView(ctx, cr) : { status: 'none', items: [], total: 0, reviewed: 0, remaining: 0, percent: 0, stop: null };
+    if (followMng) {
+      const rv = rvRound || { status: 'none', items: [], total: 0, reviewed: 0, remaining: 0, percent: 0, stop: null };
       const byId = Object.fromEntries(cur.map((c) => [c.id, c]));
       const start = rv.stop ? rv.stop.number - 1 : 0;
       const pending = rv.status === 'active' ? [...rv.items.slice(start), ...rv.items.slice(0, start)].filter((x) => x.status === 'pending') : [];
@@ -156,14 +180,14 @@ export const systemRoutes = {
       const { items: _i, ...summary } = rv;
       reviewRound = summary;
     }
-    const { results: tasks } = await db.prepare("SELECT t.id, t.title, t.priority, t.due_date, t.client_id, c.name client_name FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.due_date <= ? AND t.status NOT IN ('done','cancelled') ORDER BY t.due_date, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 30").bind(t).all();
-    const followedToday = (await one('SELECT COUNT(DISTINCT client_id) n FROM followups WHERE date = ?', t)).n;
-    const recvToday = money ? (await one('SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE date = ? AND voided_at IS NULL', t)) : null;
-    const { results: recent } = money ? await db.prepare('SELECT p.id, p.amount, p.date, p.has_receipt, p.client_id, c.name client_name, c.logo FROM payments p JOIN clients c ON c.id = p.client_id WHERE p.voided_at IS NULL ORDER BY p.created_at DESC LIMIT 6').all() : { results: [] };
+    const tasks = R.tasks;
+    const followedToday = one('followedToday').n;
+    const recvToday = money ? one('recvToday') : null;
+    const recent = money ? R.recent : [];
     stats.received_today = recvToday?.v ?? null; stats.received_today_count = recvToday?.n ?? null;
     stats.payments_due_today = money ? up.filter((r) => r.status === 'due').length : null;
     const upcoming = up.filter((r) => r.next_due && r.status !== 'frozen').slice(0, 8).map((r) => ({ client_id: r.client_id, name: r.name, next_due: r.next_due, days_to_due: r.days_to_due, amount_due: r.status === 'late' ? r.owed_now || r.amount_due : r.amount_due, status: r.status }));
-    return json({ today: t, stats, alerts: alerts.slice(0, 60), review, review_round: reviewRound, haraj: await harajState(ctx, 1), tasks, followed_today: followedToday, trial_follow: trialFollow, upcoming, recent_payments: recent });
+    return json({ today: t, stats, alerts: alerts.slice(0, 60), review, review_round: reviewRound, haraj, tasks, followed_today: followedToday, trial_follow: trialFollow, upcoming, recent_payments: recent });
   },
 
   'GET /api/dashboard/charts': async (ctx) => {
@@ -175,29 +199,35 @@ export const systemRoutes = {
     const k = (col) => key.replace('%s', col);
     const series = async (sql, ...a) => { const m = {}; for (const r of (await db.prepare(sql).bind(...a).all()).results) m[r.b] = r.v; return labels.map((l) => m[l] || 0); };
     const out = { from, to, unit, range, labels };
-    if (can(ctx, 'payments.view')) {
-      out.collected = await series(`SELECT ${k('date')} b, SUM(amount) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL GROUP BY b`, from, to);
-      out.billed = await series(`SELECT ${k('start_date')} b, SUM(amount) v FROM subscriptions WHERE start_date BETWEEN ? AND ? GROUP BY b`, from, to);
+    const pay = can(ctx, 'payments.view'), camp = can(ctx, 'campaigns.view');
+    const len = diffDays(from, to) + 1, pFrom = addDays(from, -len), pTo = addDays(from, -1);
+    // All series are independent: run them concurrently instead of one after another.
+    const sumPay = (a, b) => db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL').bind(a, b).first();
+    const [collected, billed, newClients, stopped, spend, sales, top, tot, cmpA, cmpB] = await Promise.all([
+      pay && series(`SELECT ${k('date')} b, SUM(amount) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL GROUP BY b`, from, to),
+      pay && series(`SELECT ${k('start_date')} b, SUM(amount) v FROM subscriptions WHERE start_date BETWEEN ? AND ? GROUP BY b`, from, to),
+      series(`SELECT ${k('COALESCE(start_date, created_at)')} b, COUNT(*) v FROM clients WHERE COALESCE(start_date, substr(created_at,1,10)) BETWEEN ? AND ? GROUP BY b`, from, to),
+      series(`SELECT ${k('created_at')} b, COUNT(DISTINCT client_id) v FROM activity_log WHERE action IN ('إيقاف العميل','نقل العميل إلى الأرشيف') AND substr(created_at,1,10) BETWEEN ? AND ? GROUP BY b`, from, to),
+      camp && series(`SELECT ${k('date')} b, SUM(spend) v FROM campaign_snapshots WHERE date BETWEEN ? AND ? GROUP BY b`, from, to),
+      camp && series(`SELECT ${k('date')} b, SUM(sales) v FROM campaign_snapshots WHERE date BETWEEN ? AND ? GROUP BY b`, from, to),
+      camp && db.prepare("SELECT k.name, k.platform, k.spend, k.sales, k.orders, k.clicks, k.impressions, c.name cn FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE k.spend > 0 AND k.status NOT IN ('ended') ORDER BY k.spend DESC LIMIT 8").all(),
+      camp && db.prepare('SELECT SUM(spend) spend, SUM(sales) sales, SUM(orders) orders FROM campaign_snapshots WHERE date BETWEEN ? AND ?').bind(from, to).first(),
+      pay && sumPay(from, to), pay && sumPay(pFrom, pTo),
+    ]);
+    if (pay) {
+      out.collected = collected; out.billed = billed;
       let cum = 0; out.outstanding = labels.map((_, i) => (cum += out.billed[i] - out.collected[i], Math.max(cum, 0)));
     }
-    out.new_clients = await series(`SELECT ${k('COALESCE(start_date, created_at)')} b, COUNT(*) v FROM clients WHERE COALESCE(start_date, substr(created_at,1,10)) BETWEEN ? AND ? GROUP BY b`, from, to);
-    out.stopped_clients = await series(`SELECT ${k('created_at')} b, COUNT(DISTINCT client_id) v FROM activity_log WHERE action IN ('إيقاف العميل','نقل العميل إلى الأرشيف') AND substr(created_at,1,10) BETWEEN ? AND ? GROUP BY b`, from, to);
-    if (can(ctx, 'campaigns.view')) {
-      out.spend = await series(`SELECT ${k('date')} b, SUM(spend) v FROM campaign_snapshots WHERE date BETWEEN ? AND ? GROUP BY b`, from, to);
-      out.sales = await series(`SELECT ${k('date')} b, SUM(sales) v FROM campaign_snapshots WHERE date BETWEEN ? AND ? GROUP BY b`, from, to);
+    out.new_clients = newClients;
+    out.stopped_clients = stopped;
+    if (camp) {
+      out.spend = spend; out.sales = sales;
       out.roas = labels.map((_, i) => (out.spend[i] > 0 ? Math.round((out.sales[i] / out.spend[i]) * 100) / 100 : null));
-      const { results: top } = await db.prepare("SELECT k.name, k.platform, k.spend, k.sales, k.orders, k.clicks, k.impressions, c.name cn FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE k.spend > 0 AND k.status NOT IN ('ended') ORDER BY k.spend DESC LIMIT 8").all();
-      out.campaigns = top.map((x) => ({ name: x.name, client: x.cn, platform: x.platform, spend: x.spend, sales: x.sales, roas: computeMetrics(x).roas }));
-      const tot = await db.prepare('SELECT SUM(spend) spend, SUM(sales) sales, SUM(orders) orders FROM campaign_snapshots WHERE date BETWEEN ? AND ?').bind(from, to).first();
+      out.campaigns = top.results.map((x) => ({ name: x.name, client: x.cn, platform: x.platform, spend: x.spend, sales: x.sales, roas: computeMetrics(x).roas }));
       out.totals = { ...tot, roas: computeMetrics(tot).roas };
     }
     // previous-period comparison
-    const len = diffDays(from, to) + 1, pFrom = addDays(from, -len), pTo = addDays(from, -1);
-    if (can(ctx, 'payments.view')) {
-      const a = await db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL').bind(from, to).first();
-      const b = await db.prepare('SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date BETWEEN ? AND ? AND voided_at IS NULL').bind(pFrom, pTo).first();
-      out.compare = { current: a.v, previous: b.v, prev_from: pFrom, prev_to: pTo };
-    }
+    if (pay) out.compare = { current: cmpA.v, previous: cmpB.v, prev_from: pFrom, prev_to: pTo };
     return json(out);
   },
 
@@ -208,13 +238,25 @@ export const systemRoutes = {
     const from = dateOrNull(p.get('from')) || monthStart(ctx.today), to = dateOrNull(p.get('to')) || addDays(addMonths(from, 1), -1);
     const db = ctx.env.DB, ev = [];
     const rows = async (sql, ...a) => (await db.prepare(sql).bind(...a).all()).results;
-    for (const s of await rows("SELECT s.*, c.name cn FROM subscriptions s JOIN clients c ON c.id = s.client_id WHERE s.is_current = 1 AND c.status != 'former' AND ((s.end_date BETWEEN ?1 AND ?2) OR (s.start_date BETWEEN ?1 AND ?2))", from, to)) {
+    // Start every independent read at once (they used to run one after another); events are added in the same order.
+    const pay = can(ctx, 'payments.view'), tk = can(ctx, 'tasks.manage'), qv = can(ctx, 'quotes.view');
+    const [subRows, payClients, trialRows, taskRows, fuRows, quoteRows, contactRows, fqRows] = await Promise.all([
+      rows("SELECT s.*, c.name cn FROM subscriptions s JOIN clients c ON c.id = s.client_id WHERE s.is_current = 1 AND c.status != 'former' AND ((s.end_date BETWEEN ?1 AND ?2) OR (s.start_date BETWEEN ?1 AND ?2))", from, to),
+      pay ? loadClientsDerived(ctx, "WHERE status NOT IN ('former','stopped')") : [],
+      rows("SELECT id, name, end_date, start_date FROM trials WHERE status = 'active' AND end_date BETWEEN ? AND ?", from, to),
+      tk ? rows("SELECT t.*, c.name cn FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.due_date BETWEEN ? AND ? AND t.status != 'cancelled'", from, to) : [],
+      rows('SELECT f.date, f.client_id, f.rating, c.name cn FROM followups f JOIN clients c ON c.id = f.client_id WHERE f.date BETWEEN ? AND ?', from, to),
+      qv ? rows("SELECT id, number, client_name, valid_until FROM quotes WHERE valid_until BETWEEN ? AND ? AND status IN ('draft','sent','review')", from, to) : [],
+      rows("SELECT id, name, next_contact_date FROM clients WHERE next_contact_date BETWEEN ? AND ? AND status != 'former'", from, to),
+      rows("SELECT c.id, c.name, c.followup_every, (SELECT MAX(date) FROM followups f WHERE f.client_id = c.id) last FROM clients c WHERE c.status = 'active'"),
+    ]);
+    for (const s of subRows) {
       if (s.sub_type !== 'open' && s.end_date >= from && s.end_date <= to) ev.push({ date: s.end_date, type: 'renewal', title: `تجديد اشتراك: ${s.cn}`, client_id: s.client_id });
       if (s.start_date >= from && s.start_date <= to) ev.push({ date: s.start_date, type: 'subscription', title: `بداية اشتراك: ${s.cn}`, client_id: s.client_id });
     }
-    if (can(ctx, 'payments.view')) {
+    if (pay) {
       const { dueAt } = await import('../../public/js/shared.js');
-      for (const c of await loadClientsDerived(ctx, "WHERE status NOT IN ('former','stopped')")) {
+      for (const c of payClients) {
         const b = c.sub?.billing; if (!b || !b.next_due) continue;
         if (b.monthly || b.amount_unset) {
           for (let k = b.next_index, n = 0; n < 24; k++, n++) {
@@ -226,19 +268,18 @@ export const systemRoutes = {
         else if (b.next_due >= from && b.next_due <= to) ev.push({ date: b.next_due, type: 'payment', title: `موعد دفع: ${c.name}`, client_id: c.id });
       }
     }
-    for (const x of await rows("SELECT id, name, end_date, start_date FROM trials WHERE status = 'active' AND end_date BETWEEN ? AND ?", from, to))
+    for (const x of trialRows)
       ev.push({ date: x.end_date, type: 'trial', title: `نهاية تجربة: ${x.name}`, trial_id: x.id });
-    if (can(ctx, 'tasks.manage')) for (const t of await rows("SELECT t.*, c.name cn FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.due_date BETWEEN ? AND ? AND t.status != 'cancelled'", from, to))
+    for (const t of taskRows)
       ev.push({ date: t.due_date, type: 'task', title: t.title + (t.cn ? ` — ${t.cn}` : ''), done: t.status === 'done', priority: t.priority, task_id: t.id, client_id: t.client_id });
-    for (const f of await rows('SELECT f.date, f.client_id, f.rating, c.name cn FROM followups f JOIN clients c ON c.id = f.client_id WHERE f.date BETWEEN ? AND ?', from, to))
+    for (const f of fuRows)
       ev.push({ date: f.date, type: 'followup', title: `متابعة: ${f.cn}`, client_id: f.client_id, done: true });
-    if (can(ctx, 'quotes.view')) for (const q of await rows("SELECT id, number, client_name, valid_until FROM quotes WHERE valid_until BETWEEN ? AND ? AND status IN ('draft','sent','review')", from, to))
+    for (const q of quoteRows)
       ev.push({ date: q.valid_until, type: 'quote', title: `انتهاء عرض ${q.number}: ${q.client_name}`, quote_id: q.id });
-    for (const c of await rows("SELECT id, name, next_contact_date FROM clients WHERE next_contact_date BETWEEN ? AND ? AND status != 'former'", from, to))
+    for (const c of contactRows)
       ev.push({ date: c.next_contact_date, type: 'contact', title: `تواصل مع ${c.name}`, client_id: c.id });
     // upcoming follow-ups (scheduled by frequency) within range from today
-    const { results: fq } = await db.prepare("SELECT c.id, c.name, c.followup_every, (SELECT MAX(date) FROM followups f WHERE f.client_id = c.id) last FROM clients c WHERE c.status = 'active'").all();
-    for (const c of fq) {
+    for (const c of fqRows) {
       let d = c.last ? addDays(c.last, c.followup_every || 1) : ctx.today;
       if (d < ctx.today) d = ctx.today;
       let guard = 0;
@@ -255,18 +296,22 @@ export const systemRoutes = {
     const like = `%${qraw.replace(/[%_]/g, '')}%`;
     const db = ctx.env.DB, res = [];
     const rows = async (sql, ...a) => (await db.prepare(sql).bind(...a).all()).results;
-    if (can(ctx, 'clients.view')) for (const c of await rows('SELECT id, name, store_name, phone, business_type, status, logo FROM clients WHERE name LIKE ?1 OR store_name LIKE ?1 OR phone LIKE ?1 OR email LIKE ?1 OR business_type LIKE ?1 OR platforms LIKE ?1 OR tags LIKE ?1 OR notes LIKE ?1 LIMIT 20', like))
-      res.push({ type: 'client', id: c.id, title: c.name, sub: [c.store_name, c.phone, c.business_type].filter(Boolean).join(' • '), logo: c.logo, link: `#/clients/${c.id}` });
-    if (can(ctx, 'campaigns.view')) for (const k of await rows('SELECT k.id, k.name, k.platform, k.status, c.name cn FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE k.name LIKE ?1 OR k.platform LIKE ?1 OR k.objective LIKE ?1 OR c.name LIKE ?1 LIMIT 15', like))
-      res.push({ type: 'campaign', id: k.id, title: k.name, sub: `${k.platform} • ${k.cn}`, link: `#/campaigns/${k.id}` });
-    if (can(ctx, 'tasks.manage')) for (const t of await rows('SELECT t.id, t.title, t.due_date, c.name cn FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.title LIKE ?1 OR t.details LIKE ?1 OR c.name LIKE ?1 LIMIT 15', like))
-      res.push({ type: 'task', id: t.id, title: t.title, sub: [t.cn, t.due_date].filter(Boolean).join(' • '), link: `#/tasks?open=${t.id}` });
-    if (can(ctx, 'reports.view') || can(ctx, 'reports.create')) for (const r of await rows('SELECT r.id, r.platform, r.period_from, r.period_to, c.name cn FROM reports r JOIN clients c ON c.id = r.client_id WHERE c.name LIKE ?1 OR r.platform LIKE ?1 OR r.summary LIKE ?1 LIMIT 15', like))
-      res.push({ type: 'report', id: r.id, title: `تقرير ${r.cn}`, sub: `${r.platform} • ${r.period_from} → ${r.period_to}`, link: `#/reports/${r.id}` });
-    if (can(ctx, 'clients.view')) for (const x of await rows('SELECT id, name, store_name, phone, status FROM trials WHERE name LIKE ?1 OR store_name LIKE ?1 OR phone LIKE ?1 OR business_type LIKE ?1 LIMIT 10', like))
-      res.push({ type: 'trial', id: x.id, title: x.name, sub: [x.store_name, x.phone].filter(Boolean).join(' • '), link: `#/trials/${x.id}` });
-    if (can(ctx, 'quotes.view')) for (const q of await rows('SELECT id, number, client_name, total FROM quotes WHERE number LIKE ?1 OR client_name LIKE ?1 OR company LIKE ?1 LIMIT 10', like))
-      res.push({ type: 'quote', id: q.id, title: `${q.number} — ${q.client_name}`, sub: `${q.total}`, link: `#/quotes/${q.id}` });
+    // The searches are independent: run them concurrently; results keep the same order (clients first).
+    const none = Promise.resolve([]);
+    const [cl, kk, tt, rr, xx, qq] = await Promise.all([
+      can(ctx, 'clients.view') ? rows('SELECT id, name, store_name, phone, business_type, status, logo FROM clients WHERE name LIKE ?1 OR store_name LIKE ?1 OR phone LIKE ?1 OR email LIKE ?1 OR business_type LIKE ?1 OR platforms LIKE ?1 OR tags LIKE ?1 OR notes LIKE ?1 LIMIT 20', like) : none,
+      can(ctx, 'campaigns.view') ? rows('SELECT k.id, k.name, k.platform, k.status, c.name cn FROM campaigns k JOIN clients c ON c.id = k.client_id WHERE k.name LIKE ?1 OR k.platform LIKE ?1 OR k.objective LIKE ?1 OR c.name LIKE ?1 LIMIT 15', like) : none,
+      can(ctx, 'tasks.manage') ? rows('SELECT t.id, t.title, t.due_date, c.name cn FROM tasks t LEFT JOIN clients c ON c.id = t.client_id WHERE t.title LIKE ?1 OR t.details LIKE ?1 OR c.name LIKE ?1 LIMIT 15', like) : none,
+      can(ctx, 'reports.view') || can(ctx, 'reports.create') ? rows('SELECT r.id, r.platform, r.period_from, r.period_to, c.name cn FROM reports r JOIN clients c ON c.id = r.client_id WHERE c.name LIKE ?1 OR r.platform LIKE ?1 OR r.summary LIKE ?1 LIMIT 15', like) : none,
+      can(ctx, 'clients.view') ? rows('SELECT id, name, store_name, phone, status FROM trials WHERE name LIKE ?1 OR store_name LIKE ?1 OR phone LIKE ?1 OR business_type LIKE ?1 LIMIT 10', like) : none,
+      can(ctx, 'quotes.view') ? rows('SELECT id, number, client_name, total FROM quotes WHERE number LIKE ?1 OR client_name LIKE ?1 OR company LIKE ?1 LIMIT 10', like) : none,
+    ]);
+    for (const c of cl) res.push({ type: 'client', id: c.id, title: c.name, sub: [c.store_name, c.phone, c.business_type].filter(Boolean).join(' • '), logo: c.logo, link: `#/clients/${c.id}` });
+    for (const k of kk) res.push({ type: 'campaign', id: k.id, title: k.name, sub: `${k.platform} • ${k.cn}`, link: `#/campaigns/${k.id}` });
+    for (const t of tt) res.push({ type: 'task', id: t.id, title: t.title, sub: [t.cn, t.due_date].filter(Boolean).join(' • '), link: `#/tasks?open=${t.id}` });
+    for (const r of rr) res.push({ type: 'report', id: r.id, title: `تقرير ${r.cn}`, sub: `${r.platform} • ${r.period_from} → ${r.period_to}`, link: `#/reports/${r.id}` });
+    for (const x of xx) res.push({ type: 'trial', id: x.id, title: x.name, sub: [x.store_name, x.phone].filter(Boolean).join(' • '), link: `#/trials/${x.id}` });
+    for (const q of qq) res.push({ type: 'quote', id: q.id, title: `${q.number} — ${q.client_name}`, sub: `${q.total}`, link: `#/quotes/${q.id}` });
     return json({ results: res });
   },
 

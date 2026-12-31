@@ -35,12 +35,15 @@ try {
   await page.goto(BASE + '/'); await page.waitForSelector('#login'); await wait(1500); await shot('01-login');
   await page.fill('[name=username]', 'owner'); await page.fill('[name=password]', 'owner-password-1'); await page.click('#login [type=submit]');
   await page.waitForSelector('.tiles'); await wait(1200); await shot('02-dashboard');
-  const routes = ['clients', 'clients/demo_c1', 'clients/demo_c1?tab=subscription', 'followup', 'followup?start=1', 'tasks', 'subscriptions', 'payments', 'campaigns', 'campaigns/demo_k1_0', 'reports', 'reports/new?client=demo_c1', 'quotes', 'quotes/new', 'calendar', 'archive', 'activity', 'vault', 'backup', 'settings', 'users', 'search?q=متجر', 'categories', 'payments/upcoming', 'checklist', 'trials', 'trials/demo_tr2'];
+  const routes = ['dues', 'payments/register', 'clients/demo_c1?tab=payments', 'clients/demo_c1?tab=followups', 'clients/demo_c1?tab=files', 'clients', 'clients/demo_c1', 'clients/demo_c1?tab=subscription', 'followup', 'followup?start=1', 'tasks', 'subscriptions', 'payments', 'campaigns', 'campaigns/demo_k1_0', 'reports', 'reports/new?client=demo_c1', 'quotes', 'quotes/new', 'calendar', 'archive', 'activity', 'vault', 'backup', 'settings', 'users', 'search?q=متجر', 'categories', 'payments/upcoming', 'checklist', 'trials', 'trials/demo_tr2'];
   let i = 3;
   for (const r of routes) {
     await page.goto(`${BASE}/#/${r}`); await wait(900);
     const err = await page.$('.empty svg'); const txt = await page.textContent('#main');
     if (/حدث خطأ|Error/.test(txt || '') && err) errors.push(`[render] ${r}: ${txt.slice(0, 120)}`);
+    // phone layout: nothing may stick out sideways (RTL overflow) on any page
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 1) errors.push(`[layout] ${r}: page is ${wide}px wider than the phone screen`);
     await shot(String(i++).padStart(2, '0') + '-' + r.replace(/[/?=&]/g, '_').slice(0, 40));
   }
   // drawer
@@ -341,6 +344,36 @@ try {
     if (st.client.status !== 'active' || st.client.sub.status !== 'active' || st.freezes[0].unfreeze_mode !== 'manual' || !st.freezes[0].unfrozen_at) errors.push('[freeze] unfreeze-now failed: ' + JSON.stringify({ s: st.client.status, f: st.freezes[0] }));
     await page.goto(`${BASE}/#/clients/${cid}?tab=subscription`); await wait(1000); await shot('144-freeze-history');
     if (!(await page.textContent('#main')).includes('قبل التاريخ المتوقع')) errors.push('[freeze] history does not show early unfreeze');
+  }
+  // abnormal conditions: connection lost → clear message + retry; back online → page loads; session expired → login
+  {
+    await page.goto(`${BASE}/#/`); await page.waitForSelector('.tiles'); await wait(800);
+    await ctx.setOffline(true);
+    await page.evaluate(() => { location.hash = '#/tasks'; }); await wait(1500); await shot('150-offline');
+    const off = await page.textContent('#main');
+    if (!off.includes('تعذر الاتصال') || !(await page.locator('#main [data-retry]').count())) errors.push('[offline] no clear offline message / retry: ' + off.slice(0, 100));
+    await ctx.setOffline(false);
+    await page.click('#main [data-retry]'); await wait(1500);
+    if (await page.locator('#main [data-retry]').count()) errors.push('[offline] retry did not recover');
+    // rapid repeated taps on a save button create one record only
+    const before = await page.evaluate(async () => (await (await fetch('/api/tasks')).json()).items.length);
+    await page.click('#main [data-add]'); await wait(500);
+    const openTask = await page.locator('.sheet [name=title]').count();
+    if (!openTask) errors.push('[double-tap] task form did not open');
+    else {
+      await page.fill('.sheet [name=title]', 'مهمة نقر متكرر');
+      await Promise.all([1, 2, 3, 4].map(() => page.click('.sheet [data-submit]', { force: true, noWaitAfter: true }).catch(() => {})));
+      await wait(1500);
+      const after = await page.evaluate(async () => (await (await fetch('/api/tasks')).json()).items.filter((t) => t.title === 'مهمة نقر متكرر').length);
+      if (after !== 1) errors.push(`[double-tap] ${after} tasks created by repeated taps (expected 1); list was ${before}`);
+    }
+    await page.keyboard.press('Escape').catch(() => {});
+    // the session ends on the server (e.g. logged out elsewhere): next action shows the login screen
+    errors.splice(0, errors.length, ...errors.filter((x) => !x.includes('ERR_INTERNET_DISCONNECTED')));
+    await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'x-requested-with': 'mbcc' } }));
+    await page.evaluate(() => { location.hash = '#/clients'; }); await wait(1500); await shot('151-session-expired');
+    if (!(await page.locator('#login').count())) errors.push('[session] expired session did not return to the login screen');
+    const errs = errors.length; errors.splice(0, errors.length, ...errors.filter((x) => !/status of 401/.test(x))); void errs;
   }
   // desktop layout
   const desk = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'ar-SA' });

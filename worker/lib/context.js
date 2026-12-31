@@ -32,10 +32,14 @@ export const SETTINGS_DEFAULTS = {
 
 export async function loadSettings(env) {
   const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
+  return settingsFrom(results);
+}
+function settingsFrom(results) {
   const s = { ...SETTINGS_DEFAULTS };
   for (const r of results) { try { s[r.key] = JSON.parse(r.value); } catch { /* ignore bad row */ } }
   return s;
 }
+const SESSION_SQL = 'SELECT s.token_hash, s.expires_at, s.vault_until, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?';
 
 export function userPerms(user) {
   if (!user) return new Set();
@@ -63,9 +67,9 @@ export async function loadSession(ctx) {
   const token = readCookie(ctx.req, SESSION_COOKIE);
   if (!token) return;
   const h = await sha256hex(token);
-  const row = await ctx.env.DB.prepare(
-    `SELECT s.token_hash, s.expires_at, s.vault_until, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
-  ).bind(h).first();
+  // createContext usually fetched the session row together with the settings (one database round trip)
+  const row = ctx._session?.hash === h ? ctx._session.row : await ctx.env.DB.prepare(SESSION_SQL).bind(h).first();
+  delete ctx._session;
   if (!row) return;
   if (row.expires_at < nowISO() || !row.active) {
     await ctx.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(h).run();
@@ -82,10 +86,16 @@ export function requireUser(ctx) {
 }
 
 export async function createContext(req, env) {
-  const settings = await loadSettings(env);
+  // Settings and the signed-in session are read in ONE batch (one round trip to the database).
+  const token = readCookie(req, SESSION_COOKIE);
+  const h = token ? await sha256hex(token) : null;
+  const stmts = [env.DB.prepare('SELECT key, value FROM settings')];
+  if (h) stmts.push(env.DB.prepare(SESSION_SQL).bind(h));
+  const [st, se] = await env.DB.batch(stmts);
+  const settings = settingsFrom(st.results);
   return {
     req, env, url: new URL(req.url), settings, today: testToday(req, env) || todayIn(settings.timezone),
-    user: null, session: null, perms: new Set(), params: {},
+    user: null, session: null, perms: new Set(), params: {}, _session: h ? { hash: h, row: se.results[0] || null } : null,
   };
 }
 

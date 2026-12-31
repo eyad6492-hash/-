@@ -16,6 +16,9 @@
     }
   ],
   "observability": { "enabled": true },
+  // Smart Placement: run the Worker close to the D1 database. Each page makes several database
+  // round trips, so this removes the user↔database distance from every one of them.
+  "placement": { "mode": "smart" },
   // Hourly: payment alerts at each client's alert time + daily digest at the default alert time (no duplicates)
   "triggers": { "crons": ["0 * * * *"] },
   "vars": { "APP_ORIGIN": "https://media-buyer-control-center.media-buyer-control-center.workers.dev" }

@@ -1,0 +1,340 @@
+{
+ "label": "after",
+ "cold": {
+  "ms": 1725,
+  "api": 4,
+  "dupApi": 0,
+  "dupList": [],
+  "stat": 21,
+  "net": 47,
+  "net304": 12,
+  "s304": 0,
+  "kb": 249
+ },
+ "warm": {
+  "ms": 914,
+  "api": 4,
+  "dupApi": 0,
+  "dupList": [],
+  "stat": 21,
+  "net": 1,
+  "net304": 1,
+  "s304": 0,
+  "kb": -8
+ },
+ "nav": {
+  "dashboard": {
+   "ms": 0,
+   "api": 0,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 0,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  },
+  "clients": {
+   "ms": 201,
+   "api": 2,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 3,
+   "net": 1,
+   "net304": 1,
+   "s304": 0,
+   "kb": 7
+  },
+  "clients/demo_c1": {
+   "ms": 184,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 2,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 1
+  },
+  "followup": {
+   "ms": 186,
+   "api": 4,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 6
+  },
+  "tasks": {
+   "ms": 170,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  },
+  "subscriptions": {
+   "ms": 175,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 6
+  },
+  "payments": {
+   "ms": 184,
+   "api": 2,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 11
+  },
+  "payments/upcoming": {
+   "ms": 180,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 3
+  },
+  "dues": {
+   "ms": 188,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 7
+  },
+  "campaigns": {
+   "ms": 181,
+   "api": 2,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 2
+  },
+  "reports": {
+   "ms": 171,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  },
+  "quotes": {
+   "ms": 171,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  },
+  "calendar": {
+   "ms": 186,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 5
+  },
+  "trials": {
+   "ms": 170,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  },
+  "activity": {
+   "ms": 350,
+   "api": 2,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 4
+  },
+  "settings": {
+   "ms": 503,
+   "api": 3,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 2,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  },
+  "search?q=عميل": {
+   "ms": 426,
+   "api": 1,
+   "dupApi": 0,
+   "dupList": [],
+   "stat": 1,
+   "net": 0,
+   "net304": 0,
+   "s304": 0,
+   "kb": 0
+  }
+ },
+ "repeat4": {
+  "ms": 2223,
+  "api": 6,
+  "dupApi": 3,
+  "dupList": [
+   "/api/clients×2",
+   "/api/dashboard×2",
+   "/api/dashboard/charts?range=6m×2"
+  ],
+  "stat": 0,
+  "net": 0,
+  "net304": 0,
+  "s304": 0,
+  "kb": 25
+ },
+ "errors": [],
+ "trips": {
+  "/api/auth/status": {
+   "trips": 2,
+   "ms": 2
+  },
+  "/api/settings": {
+   "trips": 1,
+   "ms": 2
+  },
+  "/api/dashboard": {
+   "trips": 9,
+   "ms": 19
+  },
+  "/api/dashboard/charts": {
+   "trips": 11,
+   "ms": 7
+  },
+  "/api/clients": {
+   "trips": 4,
+   "ms": 9
+  },
+  "/api/categories": {
+   "trips": 3,
+   "ms": 4
+  },
+  "/api/clients/demo_c1": {
+   "trips": 5,
+   "ms": 9
+  },
+  "/api/followups/queue": {
+   "trips": 2,
+   "ms": 5
+  },
+  "/api/review/round": {
+   "trips": 5,
+   "ms": 9
+  },
+  "/api/checklist": {
+   "trips": 4,
+   "ms": 8
+  },
+  "/api/followups": {
+   "trips": 2,
+   "ms": 6
+  },
+  "/api/tasks": {
+   "trips": 2,
+   "ms": 3
+  },
+  "/api/subscriptions": {
+   "trips": 2,
+   "ms": 8
+  },
+  "/api/payments": {
+   "trips": 3,
+   "ms": 8
+  },
+  "/api/payments/upcoming": {
+   "trips": 2,
+   "ms": 8
+  },
+  "/api/dues": {
+   "trips": 4,
+   "ms": 14
+  },
+  "/api/campaigns": {
+   "trips": 2,
+   "ms": 3
+  },
+  "/api/clients/lite": {
+   "trips": 2,
+   "ms": 4
+  },
+  "/api/reports": {
+   "trips": 2,
+   "ms": 4
+  },
+  "/api/quotes": {
+   "trips": 2,
+   "ms": 2
+  },
+  "/api/calendar": {
+   "trips": 9,
+   "ms": 13
+  },
+  "/api/trials": {
+   "trips": 2,
+   "ms": 4
+  },
+  "/api/users/lite": {
+   "trips": 2,
+   "ms": 2
+  },
+  "/api/activity": {
+   "trips": 2,
+   "ms": 5
+  },
+  "/api/auth/webauthn/credentials": {
+   "trips": 2,
+   "ms": 3
+  },
+  "/api/demo/status": {
+   "trips": 2,
+   "ms": 3
+  },
+  "/api/search": {
+   "trips": 7,
+   "ms": 8
+  }
+ }
+}

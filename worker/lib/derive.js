@@ -7,24 +7,27 @@ import { freezeInfo } from './freeze.js';
  */
 export async function loadClientsDerived(ctx, where = '', args = []) {
   const db = ctx.env.DB;
-  const { results: clients } = await db.prepare(`SELECT * FROM clients ${where} ORDER BY updated_at DESC`).bind(...args).all();
+  // All reads in one batch = one round trip to the database (they were 8 sequential queries).
+  const [rc, rs, rp, rlp, rfu, rrep, rfr, rcamp] = await db.batch([
+    db.prepare(`SELECT * FROM clients ${where} ORDER BY updated_at DESC`).bind(...args),
+    db.prepare('SELECT * FROM subscriptions WHERE is_current = 1'),
+    db.prepare("SELECT subscription_id, SUM(amount) AS total, MAX(date) AS last FROM payments WHERE subscription_id IS NOT NULL AND type = 'subscription' AND voided_at IS NULL GROUP BY subscription_id"),
+    db.prepare('SELECT client_id, MAX(date) AS last, SUM(amount) AS total FROM payments WHERE voided_at IS NULL GROUP BY client_id'),
+    db.prepare('SELECT client_id, MAX(date) AS last FROM followups GROUP BY client_id'),
+    db.prepare('SELECT client_id, MAX(created_at) AS last FROM reports GROUP BY client_id'),
+    db.prepare('SELECT * FROM freezes WHERE end_date IS NULL ORDER BY start_date'),
+    db.prepare("SELECT client_id, COUNT(*) AS n, SUM(CASE WHEN status IN ('optimize','rejected','stopped') THEN 1 ELSE 0 END) AS attention FROM campaigns WHERE status IN ('active','optimize','review','rejected','stopped','paused') GROUP BY client_id"),
+  ]);
+  const clients = rc.results;
   if (!clients.length) return [];
-  const { results: subs } = await db.prepare('SELECT * FROM subscriptions WHERE is_current = 1').all();
-  const { results: paid } = await db.prepare(
-    "SELECT subscription_id, SUM(amount) AS total, MAX(date) AS last FROM payments WHERE subscription_id IS NOT NULL AND type = 'subscription' AND voided_at IS NULL GROUP BY subscription_id",
-  ).all();
-  const { results: lastPay } = await db.prepare('SELECT client_id, MAX(date) AS last, SUM(amount) AS total FROM payments WHERE voided_at IS NULL GROUP BY client_id').all();
-  const { results: lastFu } = await db.prepare('SELECT client_id, MAX(date) AS last FROM followups GROUP BY client_id').all();
-  const { results: lastRep } = await db.prepare('SELECT client_id, MAX(created_at) AS last FROM reports GROUP BY client_id').all();
-  const { results: frs } = await db.prepare('SELECT * FROM freezes WHERE end_date IS NULL ORDER BY start_date').all();
-  const frBy = Object.fromEntries(frs.map((f) => [f.client_id, f]));
-  const { results: camps } = await db.prepare("SELECT client_id, COUNT(*) AS n, SUM(CASE WHEN status IN ('optimize','rejected','stopped') THEN 1 ELSE 0 END) AS attention FROM campaigns WHERE status IN ('active','optimize','review','rejected','stopped','paused') GROUP BY client_id").all();
+  const subs = rs.results, paid = rp.results, lastPay = rlp.results, lastFu = rfu.results, lastRep = rrep.results, frs = rfr.results, camps = rcamp.results;
   const subBy = Object.fromEntries(subs.map((s) => [s.client_id, s]));
   const paidBy = Object.fromEntries(paid.map((p) => [p.subscription_id, p]));
   const lpBy = Object.fromEntries(lastPay.map((p) => [p.client_id, p]));
   const fuBy = Object.fromEntries(lastFu.map((p) => [p.client_id, p.last]));
   const repBy = Object.fromEntries(lastRep.map((p) => [p.client_id, p.last]));
   const campBy = Object.fromEntries(camps.map((c) => [c.client_id, c]));
+  const frBy = Object.fromEntries(frs.map((f) => [f.client_id, f]));
   return clients.map((c) => derive(ctx, c, subBy[c.id], paidBy[subBy[c.id]?.id]?.total || 0, frBy[c.id], {
     last_payment: lpBy[c.id]?.last || null, total_paid_all: lpBy[c.id]?.total || 0,
     last_followup: fuBy[c.id] || null, last_report: repBy[c.id] || null,

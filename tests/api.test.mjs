@@ -18,6 +18,9 @@ let FAKE_TODAY = null;  // simulated Saudi date (x-test-today), only honoured wi
 function client() {
   let cookie = '';
   return async function api(method, path, body, raw = false) {
+    // older tests record identical payments on purpose (e.g. two months paid at once): confirm them,
+    // unless a test checks the duplicate question itself (confirm_duplicate: false)
+    if (method === 'POST' && /\/api\/clients\/[^/]+\/payments$/.test(path) && body && body.confirm_duplicate === undefined) body = { ...body, confirm_duplicate: true };
     const res = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', 'x-requested-with': 'mbcc', cookie, ...(FAKE_TODAY ? { 'x-test-today': FAKE_TODAY } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     const sc = res.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
     if (raw) return res;
@@ -1065,6 +1068,36 @@ async function main() {
     ok(await owner('POST', `/api/clients/${oc}/unfreeze`, {}), 'u');
     assert.equal((await subOf(oc)).next_due, addD(nd0, 9));
     FAKE_TODAY = null;
+  });
+
+  console.log('\nتدقيق شامل — حماية وأداء');
+  await test('دفعة مماثلة خلال دقائق تطلب تأكيدًا، ونقرة مزدوجة لا تكرر', async () => {
+    const id = ok(await owner('POST', '/api/clients', { name: 'تكرار دفعة', subscription: { sub_type: 'open', monthly_amount: 900, start_date: prevM } }), 'c').id;
+    ok(await owner('POST', `/api/clients/${id}/payments`, { amount: 900, date: today, confirm_duplicate: false }), 'first');
+    const again = await owner('POST', `/api/clients/${id}/payments`, { amount: 900, date: today, confirm_duplicate: false });
+    assert.equal(again.status, 409); assert.equal(again.data.code, 'possible_duplicate');
+    ok(await owner('POST', `/api/clients/${id}/payments`, { amount: 900, date: today, confirm_duplicate: true }), 'confirmed second month');
+    ok(await owner('POST', `/api/clients/${id}/payments`, { amount: 450, date: today, confirm_duplicate: false }), 'different amount is not a duplicate');
+    const key = 'k-' + Date.now();
+    const [a, b] = await Promise.all([owner('POST', `/api/clients/${id}/payments`, { amount: 77, date: today, client_key: key }), owner('POST', `/api/clients/${id}/payments`, { amount: 77, date: today, client_key: key })]);
+    const pays = ok(await owner('GET', `/api/clients/${id}`), 'g').payments;
+    assert.equal(pays.filter((p) => p.amount === 77).length, 1, 'double tap = one payment'); assert.ok(a.status === 200 || b.status === 200);
+    assert.equal(pays.length, 4);
+  });
+  await test('قائمة العملاء المختصرة تتطلب صلاحية تعمل بالعملاء', async () => {
+    const u = 'nolite' + Date.now().toString(36);
+    ok(await owner('POST', '/api/users', { username: u, display_name: 'بدون صلاحيات', password: 'very-strong-pass-2', role: 'custom', permissions: [] }), 'user');
+    const nu = client(); ok(await nu('POST', '/api/auth/login', { username: u, password: 'very-strong-pass-2' }), 'login');
+    assert.equal((await nu('GET', '/api/clients/lite')).status, 403);
+    assert.equal((await nu('GET', '/api/clients')).status, 403);
+    assert.equal((await anon('GET', '/api/clients/lite')).status, 401);
+    assert.equal((await owner('GET', '/api/clients/lite')).status, 200);
+  });
+  await test('الأداء: عدد رحلات قاعدة البيانات لكل طلب ضمن الحد', async () => {
+    const trips = async (path) => { await owner('GET', path); const r = await owner('GET', path, undefined, true);  // steady state (the first call may do one-time writes)
+      return Number(/"(\d+) round trips"/.exec(r.headers.get('server-timing') || '')?.[1]); };
+    const limits = { '/api/dashboard': 11, [`/api/clients/${clientId}`]: 6, '/api/clients': 5, '/api/auth/me': 2, '/api/calendar': 10 };
+    for (const [p, max] of Object.entries(limits)) { const n = await trips(p); assert.ok(n > 0 && n <= max, `${p}: ${n} round trips (max ${max}) — ${decodeURIComponent((await owner('GET', p, undefined, true)).headers.get('x-db-trace') || '')}`); }
   });
 
   console.log('\nلوحة التحكم والتقويم والبيانات التجريبية');
