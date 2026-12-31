@@ -4,6 +4,8 @@ import { PERMISSIONS, ROLES, NOT_FOR_MODERATOR } from '../public/js/permissions.
 import { json, fail, hash, random, same, hashPassword, checkPassword, oldHash, body, cookie, setCookie, limit, clearLimit, note, source, setting, saveSetting, config, platform, since, publicName, board, DAY } from './lib.js';
 import { issue, event, setTemporary } from './recovery.js';
 import { credit, erase } from './player.js';
+import { original } from './policy.js';
+import { parse } from '../public/js/policy.js';
 
 const COOKIE = '__Host-tabur-admin', HOURS = 12, ALL = Object.keys(PERMISSIONS);
 const log = (env, a, action, type = null, id = null, reason = null, details = {}, when = '') => env.DB.prepare(`INSERT INTO admin_activity_logs (admin_id,action,target_type,target_id,reason,details,created_at) SELECT ?,?,?,?,?,?,? ${when}`).bind(a?.id ?? null, action, type, id, reason, JSON.stringify(details), Date.now());
@@ -243,6 +245,24 @@ export const routes = {
     }
     if (changed.length) await env.DB.batch([saveSetting(env, 'config', c), saveSetting(env, 'platform', p), log(env, me, 'settings.edit', null, null, null, { fields: changed })]);
     return json({ config: c, platform: p });
+  }],
+
+  // Every saved text is kept under its number, because players agreed to a certain one
+  'GET /api/admin/privacy': ['settings.manage', async (req, env) => {
+    const own = await setting(env, 'privacy'), p = await platform(env), old = await all(env, "SELECT value FROM settings WHERE key LIKE 'privacy:%'");
+    return json({ version: own.version || 0, text: own.text || await original(), original: await original(), contact: [p.contactName, p.contactEmail, p.contactPhone].filter(Boolean).join(' – '), versions: old.map(x => JSON.parse(x.value)).sort((a, b) => b.version - a.version) });
+  }],
+  'PUT /api/admin/privacy': ['settings.manage', async (req, env, url, me) => {
+    const b = await body(req), own = await setting(env, 'privacy'), t = typeof b.text === 'string' ? b.text.replace(/\r\n?/g, '\n').replace(/[^\P{C}\n\t\u200c-\u200f]/gu, '').trim() : '';
+    if (t.length < 200 || !parse(t).some(x => x.kind === 'h2')) fail(400, 'text', 'السياسة قصيرة أو بدون عناوين. اكتب 200 حرف على الأقل، وابدأ كل عنوان بعلامة #');
+    if (t.length > 15000) fail(400, 'text', 'السياسة طويلة. الحد الأعلى 15,000 حرف');
+    if (b.version !== (own.version || 0)) fail(409, 'changed', 'مشرف ثاني عدّل السياسة قبلك. انسخ تعديلك وحدّث الصفحة');
+    if (t === (own.text || await original())) fail(400, 'same', 'ما فيه تغيير عشان ينحفظ');
+    const v = { version: (own.version || 0) + 1, text: t, at: Date.now(), by: me.name };
+    // The number is a key: when two save together, only the first one gets it
+    try { await env.DB.batch([env.DB.prepare('INSERT INTO settings VALUES (?,?)').bind('privacy:' + v.version, JSON.stringify(v)), saveSetting(env, 'privacy', v), log(env, me, 'privacy.edit', null, null, null, { version: v.version })]); }
+    catch (e) { if (/UNIQUE/.test(e.message)) fail(409, 'changed', 'مشرف ثاني عدّل السياسة قبلك. انسخ تعديلك وحدّث الصفحة'); throw e; }
+    return json({ version: v.version });
   }],
 
   'GET /api/admin/admins': ['admins.manage', async (req, env) => {

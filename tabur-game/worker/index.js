@@ -3,6 +3,7 @@ import { routes as playing } from './player.js';
 import { routes as recovery } from './recovery.js';
 import { handle } from './admin.js';
 import { serve } from './files.js';
+import { policyPage } from './policy.js';
 
 export { Vault } from './vault.js';
 const routes = { ...playing, ...recovery };
@@ -41,7 +42,8 @@ export default {
         console.error(e.stack || e); return json({ error: 'server', message: 'صار خطأ، حاول مرة ثانية' }, 500);
       }
     }
-    const res = serve(req, PAGES[url.pathname] || url.pathname), h = new Headers(res.headers);
+    // Never an older policy in place of the current one: if it cannot be read, say so
+    const res = url.pathname === '/privacy' && ['GET', 'HEAD'].includes(req.method) ? await policyPage(req, env).catch(e => { console.error(e.message); return new Response('صار خطأ، حدّث الصفحة بعد لحظات', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }); }) : serve(req, PAGES[url.pathname] || url.pathname), h = new Headers(res.headers);
     for (const k in SAFE) h.set(k, SAFE[k]);
     if (!local) h.set('strict-transport-security', 'max-age=31536000');
     if (url.pathname.startsWith('/admin')) { h.set('x-robots-tag', 'noindex'); h.set('cache-control', 'no-store'); }

@@ -36,12 +36,13 @@ async function taken(env, phone) {
   if (await env.DB.prepare('SELECT 1 FROM users WHERE phone=?').bind(phone).first()) fail(409, 'exists', TAKEN);
 }
 async function create(req, env, f) {
+  const policy = (await setting(env, 'privacy')).version, agreed = policy ? 'v' + policy : CONSENT;   // which text was agreed to
   const now = Date.now(), old = await player(req, env, true), up = old && !old.registered_at && old.status === 'active', id = up ? old.id : crypto.randomUUID();
   const by = f.invite ? await env.DB.prepare("SELECT id FROM users WHERE invite=? AND id<>? AND status='active'").bind(String(f.invite).slice(0, 12), id).first('id') : null;
   try {
     // A guest who registers keeps the points already earned
-    if (up) await env.DB.prepare('UPDATE users SET name=?, nick=COALESCE(?,nick), phone=?, city=?, invited_by=?, consent_version=?, consent_at=?, registered_at=?, seen_at=?, password=?, password_at=?, last_login_at=? WHERE id=?').bind(f.name, f.nick, f.phone, f.city, by, CONSENT, now, now, now, f.hash, now, now, id).run();
-    else await env.DB.prepare('INSERT INTO users (id,name,nick,phone,city,invite,invited_by,consent_version,consent_at,registered_at,created_at,seen_at,password,password_at,last_login_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id, f.name, f.nick, f.phone, f.city, code(7), by, CONSENT, now, now, now, now, f.hash, now, now).run();
+    if (up) await env.DB.prepare('UPDATE users SET name=?, nick=COALESCE(?,nick), phone=?, city=?, invited_by=?, consent_version=?, consent_at=?, registered_at=?, seen_at=?, password=?, password_at=?, last_login_at=? WHERE id=?').bind(f.name, f.nick, f.phone, f.city, by, agreed, now, now, now, f.hash, now, now, id).run();
+    else await env.DB.prepare('INSERT INTO users (id,name,nick,phone,city,invite,invited_by,consent_version,consent_at,registered_at,created_at,seen_at,password,password_at,last_login_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id, f.name, f.nick, f.phone, f.city, code(7), by, agreed, now, now, now, now, f.hash, now, now).run();
   } catch (e) { if (/UNIQUE/.test(e.message)) fail(409, 'exists', TAKEN); throw e; }
   return login(env, id);
 }
